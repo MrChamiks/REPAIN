@@ -1,7 +1,8 @@
 # menu_shot.ps1 [-Name x] [-Env @{}] [-Cap] -- boot through the title screen to the MAIN MENU, wait, take a
 # screenshot (work\menu_<Name>\shot.png) and, with -Cap, an rsxcap of the next 2 frames (work\menu_<Name>\cap).
 # The game is killed afterwards unless -Keep.
-param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Cap, [switch]$Keep, [int]$Settle = 8)
+# -Ver 0760: the 07.60 title-update build (port\build760, game\EBOOT_0760.ELF).
+param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Cap, [switch]$Keep, [int]$Settle = 8, [string]$Ver = '0343')
 $work = 'D:\PainRecomp\work'; $out = "$work\menu_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $out | Out-Null
 $log = "$out\run.err"; $sout = "$out\run.out"; $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
@@ -10,7 +11,9 @@ if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CA
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
 Remove-Item -Force 'D:\PainRecomp\game\disc\PS3_GAME\USRDIR\autorun.txt' -ErrorAction SilentlyContinue
-$p = Start-Process -FilePath 'D:\PainRecomp\port\build\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf"' `
+if ($Ver -eq '0760') { $exe = 'D:\PainRecomp\port\build760\PainRecomp.exe'; $eboot = 'D:\PainRecomp\game\EBOOT_0760.ELF' }
+else { $exe = 'D:\PainRecomp\port\build\PainRecomp.exe'; $eboot = 'D:\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf' }
+$p = Start-Process -FilePath $exe -ArgumentList "`"$eboot`"" `
      -WorkingDirectory $work -RedirectStandardOutput $sout -RedirectStandardError $log -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"   # postkey.ps1 targets this instance
 function Press($mask, $polls = 6) { "$mask $polls" | Set-Content -NoNewline $pad }

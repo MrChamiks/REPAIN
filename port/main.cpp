@@ -478,6 +478,16 @@ int main(int argc, char** argv)
      * disc. NOT usable with the disc EBOOT (03.43): the updates' Configurations are a
      * newer format it misreads (it asked for edats named after localized strings and
      * listed a single theme). Their content needs the 07.60 EBOOT lifted. */
+#ifdef PAIN_0760
+    /* The 07.60 build runs on the update data, and its Move modes probe the PlayStation Eye:
+     * report none (the runtime's virtual camera would otherwise serve a test pattern). */
+    if (!getenv("PS3_BDVD_OVERLAY")) _putenv("PS3_BDVD_OVERLAY=../game/update760/USRDIR");
+    /* 07.60 installs CacheData.pak onto its USRDIR: keep those writes out of the disc tree and the overlay. */
+    if (!getenv("PS3_BDVD_WRITES")) _putenv("PS3_BDVD_WRITES=../game/update760_install");
+    if (!getenv("PS3_CAMERA")) _putenv("PS3_CAMERA=0");
+    /* game\EBOOT_0760.ELF sits outside the disc tree: mount the disc explicitly. */
+    if (!getenv("PS3_VFS_ROOT")) _putenv("PS3_VFS_ROOT=../game/disc");
+#endif
     /* Game language from the F1 overlay (lang= in repain_settings.ini: 0 = the
      * system's, then the languages PAIN ships). cellSysutil reads PS3_LANG. */
     {

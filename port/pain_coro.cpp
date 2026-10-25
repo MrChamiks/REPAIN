@@ -51,7 +51,16 @@ struct Parked { void* fiber; uint64_t resume_lr; };
 std::mutex                            g_lock;
 std::unordered_map<uint64_t, Parked>  g_parked;   /* (coroutine, frame) -> suspended fiber */
 
+/* PAIN_0760: the 07.60 title update's EBOOT (port/CMakeLists.txt PAIN_GAME_VERSION). Same swap, moved
+ * (identical body at 0x11A50); its scheduler (func_00185340) keeps the current coroutine in field 0 of a
+ * globals block whose TOC entry is 0x39C -- the same double load as 03.43's *(TOC+0x2578). */
+#ifdef PAIN_0760
+#define CORO_SWAP            func_00011A50
+#define CORO_CURRENT_TOC_OFF 0x39C
+#else
+#define CORO_SWAP            func_00011810
 #define CORO_CURRENT_TOC_OFF 0x2578   /* r2-relative pointer to the current-coroutine word */
+#endif
 
 uint64_t park_key(ppu_context* ctx, uint32_t frame)
 {
@@ -124,7 +133,7 @@ void WINAPI coroutine_main(void* p)
 
 } // namespace
 
-void func_00011810(ppu_context* ctx)
+void CORO_SWAP(ppu_context* ctx)
 {
     uint32_t slot  = (uint32_t)ctx->gpr[3];
     uint32_t frame = (uint32_t)ctx->gpr[1] - CORO_FRAME;

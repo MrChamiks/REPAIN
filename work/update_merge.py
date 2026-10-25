@@ -1,10 +1,10 @@
 """update_merge.py <extracted update dir>... -- merge the USRDIR data of official title updates (extracted by
-pkg_extract.py, oldest first) into game\\update\\USRDIR, the disc overlay (opt-in: PS3_BDVD_OVERLAY=../game/update/USRDIR).
-NOT usable with the disc EBOOT (03.43): the updates' Configurations need the 07.60 EBOOT (see port/main.cpp).
-Code is left out on purpose: EBOOT.BIN and every .sprx/.self/.elf/.prx -- the port runs the disc's (03.43) lifted
-executable and level scripts, and a newer module would not match them. Later updates overwrite earlier ones."""
+pkg_extract.py, oldest first) into game\\update760\\USRDIR, the disc overlay the 07.60 build mounts
+(PS3_BDVD_OVERLAY, set by port/main.cpp under PAIN_0760). NOT usable with the disc EBOOT (03.43): the updates'
+Configurations need the 07.60 EBOOT. Code is left out: EBOOT.BIN and every .sprx/.self/.elf/.prx -- the port runs
+lifted code (game\\EBOOT_0760.ELF, game\\prx760 via work\\decrypt_update_prx.py). Later updates overwrite earlier ones."""
 import os, shutil, sys
-DST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'game', 'update', 'USRDIR')
+DST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'game', 'update760', 'USRDIR')
 SKIP_EXT = ('.sprx', '.self', '.elf', '.prx')
 n = skipped = 0
 for src in sys.argv[1:]:

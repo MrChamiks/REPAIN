@@ -82,7 +82,7 @@ L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
   - une fois `-Menu`.
 - **Patch :** `git -C ps3recomp diff > patches/ps3recomp-pain.patch`. Le fichier non suivi
   `ps3recomp/tools/ppu_regcache.py` est ajouté à la suite par
-  `git diff --no-index /dev/null tools/ppu_regcache.py >> ../patches/ps3recomp-pain.patch` (lancé depuis
+  `git diff --no-index /dev/null <fichier> >> ../patches/ps3recomp-pain.patch` pour chaque fichier non suivi (`tools/ppu_regcache.py`, `libs/network/sceAd.[ch]`, `libs/system/cellSearch.[ch]`), lancé depuis
   `ps3recomp\`).
 
 ## 4. Où on en est (perfs)

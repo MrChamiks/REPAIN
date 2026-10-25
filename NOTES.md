@@ -1065,3 +1065,41 @@ Gap 03.43 -> 07.60 (`work\match_funcs.py`, branch/TOC/lis immediates masked):
   tutorial PRX in port\prx is redone too (build_level_prx.py on game\prx760).
 Plan: lift game\EBOOT_0760.ELF into a separate tree (work\recompiled760, port target alongside the 03.43 one),
 stub libad_*, boot with PS3_BDVD_OVERLAY=../game/update_off/USRDIR, then port the address-bound pieces above.
+
+## 07.60 build: lifted, boots to the theme select (25 Oct, around midnight)
+Separate build next to the disc one (the 03.43 build is untouched): `port\build760`, configured with
+`-DRECOMP_DIR=D:/PainRecomp/work/recompiled760 -DPORT_SPU_INPUTS=D:/PainRecomp/game/EBOOT_0760.ELF
+-DPAIN_GAME_VERSION=0760 -DPAIN_PPU_LTO=OFF` (same toolchain file). Run: `port\build760\PainRecomp.exe
+game\EBOOT_0760.ELF` from `work\` (`work\menu_shot.ps1 -Ver 0760`). Reached: update check, network notice,
+save notice, news page ("Les chutes du mal", free Hurt Falls), main menu, theme select with 8 themes
+(incl. the update ones), challenge select. Not tried yet: entering a level (only the 07.60 tutorial is lifted).
+
+Rebuild the lift (not committed, 149 MB, ~2 min):
+1. `python tools/ppu_loader.py ../game/EBOOT_0760.ELF -o ../work/loader760` (from ps3recomp\)
+2. `python tools/ppu_lifter.py ../game/EBOOT_0760.ELF --functions ../work/loader760/EBOOT.functions.json
+   --hle-stubs ../work/loader760/EBOOT.imports.json --code-end 0x5db674 --chunks 32 --regcache -o ../work/recompiled760`
+   (boundary recovery splits 4479 merged functions; all 257 jump tables kept internal: no jt_split needed)
+3. `python work/postlift.py work/recompiled760 func_00011A50`
+4. Level scripts: `PAIN_PRX_SUBDIR=prx760 python work/build_level_prx.py ps3recomp game/prx760 port game/prx760_lifted <key|all>`
+5. SPU job modules: `port\spu_jobs760` = the 6 modules shared with 03.43 (copied from spu_jobs2, image ids kept,
+   j203 natives included) + the 5 new ones lifted with ps3recomp/tools/lift_jobmods.py (ids 220..224). The
+   registry TU must keep its constructor (pain_jobmods_register_ctor): without it no job registers and the
+   front end never draws.
+
+Version-bound glue (`PAIN_0760`, set by CMake): pain_coro.cpp swaps func_00011A50 and reads the current
+coroutine through TOC+0x39C (field 0 of a globals block); pain_prx.cpp loads game\prx760_lifted and hands the
+game's klicensee to the EDAT reader at start (07.60 opens its free EDATs before calling sceNpDrmIsAvailable);
+main.cpp sets PS3_BDVD_OVERLAY=../game/update760/USRDIR, PS3_BDVD_WRITES=../game/update760_install,
+PS3_VFS_ROOT=../game/disc, PS3_CAMERA=0.
+
+Runtime additions (ps3recomp patch): libs/network/sceAd.c (libad offline: the open fails, the game logs "Ad
+System Error" and goes on); cellGameUpdate* in cellNetCtl.c (NO_UPDATE then FINISHED through the callback);
+libs/system/cellSearch.c (empty media library: 07.60 waits for INITIALIZE_RESULT before its front end);
+PS3_BDVD_WRITES (ppu_fs.cpp write opens under /dev_bdvd go to that dir; sys_fs.c reads it after the overlay).
+Why the last one: 07.60 "installs" CacheData.pak (disc-era copies) onto its USRDIR. Written through the overlay
+it replaced the update's FrontEnd.uid etc. with 03.43 ones ("no matching routine in UI data", black front end);
+refused (EROFS) the install never finished. The writes also used to land in the git disc tree (painVer.txt,
+CacheFlags). game\update760_install holds ~8000 installed files (ignored by git).
+Still unresolved, harmless so far: cellVideoOutGetScreenSize, cellCameraGetBufferInfoEx, sceNpManagerGetAccountRegion.
+EDATs of DLC not owned fail "for DRM Reading" (normal without the licences). The REPAIN logo replacement does
+not hit the 07.60 title texture (different hash).

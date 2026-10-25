@@ -147,6 +147,21 @@ set(PS3RECOMP_SCAFFOLD
 # match, which is worse than shipping none. Both the table and the job-module
 # registry self-register from constructors and are therefore optional -- a tree
 # that has not lifted its SPU images yet configures and links without them.
+# PAIN_GAME_VERSION: which EBOOT this build runs. 0343 = the disc (work/recompiled, port/prx,
+# port/spu_jobs2); 0760 = the last title update (RECOMP_DIR=work/recompiled760,
+# PORT_SPU_INPUTS=game/EBOOT_0760.ELF, port/prx760, port/spu_jobs760, PAIN_0760 for the
+# address-bound glue in pain_coro.cpp / pain_prx.cpp). Configure it in its own build dir (port/build760).
+set(PAIN_GAME_VERSION "0343" CACHE STRING "PAIN EBOOT version: 0343 (disc) or 0760 (title update)")
+if(PAIN_GAME_VERSION STREQUAL "0760")
+    set(PAIN_JOBMOD_DIR "spu_jobs760")
+    set(PAIN_PRX_DIR "prx760")
+    add_compile_definitions(PAIN_0760=1)
+else()
+    set(PAIN_JOBMOD_DIR "spu_jobs2")
+    set(PAIN_PRX_DIR "prx")
+endif()
+message(STATUS "PAIN EBOOT:      ${PAIN_GAME_VERSION}")
+
 set(SPU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/spu" CACHE PATH
     "Directory holding the lifted SPU images (<SPU_DIR>/<image>/spu_recomp.c)")
 option(PORT_ENABLE_SPU "Compile and register the title's lifted SPU images" ON)
@@ -167,11 +182,11 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
     # PAIN: WWS job modules embedded in the EBOOT (work/find_jobmods.py), lifted at
     # LS 0x4000 by work/lift_pain_jobmods.py and registered by content signature.
     file(GLOB PAIN_JOBMOD_SOURCES CONFIGURE_DEPENDS
-         "${CMAKE_CURRENT_SOURCE_DIR}/spu_jobs2/*/spu_recomp.c")
+         "${CMAKE_CURRENT_SOURCE_DIR}/${PAIN_JOBMOD_DIR}/*/spu_recomp.c")
     # Native loop fast paths for the geometry job (job 203), same flags as the jobs.
-    list(APPEND PAIN_JOBMOD_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/spu_jobs2/j203_native.c")
+    list(APPEND PAIN_JOBMOD_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/${PAIN_JOBMOD_DIR}/j203_native.c")
     list(APPEND SPU_SOURCES ${PAIN_JOBMOD_SOURCES}
-         "${CMAKE_CURRENT_SOURCE_DIR}/spu_jobs2/jobmods_register.c")
+         "${CMAKE_CURRENT_SOURCE_DIR}/${PAIN_JOBMOD_DIR}/jobmods_register.c")
 elseif(PORT_ENABLE_SPU)
     file(GLOB SPU_LIFTED CONFIGURE_DEPENDS "${SPU_DIR}/*/spu_recomp.c")
     if(SPU_LIFTED)
@@ -200,8 +215,8 @@ endif()
 
 # PAIN: lifted LevelScript PRX modules (work/build_level_prx.py) and their loader.
 file(GLOB PAIN_PRX_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/prx/*/ppu_recomp.cpp")
-list(APPEND PAIN_PRX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/prx/prx_registry.c")
+    "${CMAKE_CURRENT_SOURCE_DIR}/${PAIN_PRX_DIR}/*/ppu_recomp.cpp")
+list(APPEND PAIN_PRX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/${PAIN_PRX_DIR}/prx_registry.c")
 
 add_executable(${PROJECT_NAME}
     main.cpp
@@ -259,6 +274,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${PS3RECOMP_DIR}/runtime/platform"        # win32_compat.h and friends
     "${PS3RECOMP_DIR}/libs/video"
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/prx"          # pain_prx_registry.h, shared by port/prx760
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

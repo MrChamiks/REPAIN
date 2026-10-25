@@ -11,6 +11,7 @@ Outputs:
   <port_dir>/prx/<key>/ppu_recomp.{c,h}   lifted code (prefix prx_<key>_)
   <image_dir>/<key>.bin                    relocated image, loaded at run time
   <port_dir>/prx/prx_registry.c            module table for every lifted module
+(PAIN_PRX_SUBDIR=prx760 writes port/prx760 + work/prx760 instead: the 07.60 update's scripts.)
 """
 import glob, json, os, re, shutil, subprocess, sys
 
@@ -22,8 +23,10 @@ ps3recomp, prx_dir, port_dir, image_dir = sys.argv[1:5]
 wanted = sys.argv[5:]
 py = sys.executable
 tools = os.path.join(ps3recomp, "tools")
-work = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prx")
-lift_root = os.path.join(port_dir, "prx")
+# PAIN_PRX_SUBDIR=prx760: the 07.60 update's scripts (port/prx760, work/prx760) beside the disc's (prx)
+sub = os.environ.get("PAIN_PRX_SUBDIR", "prx")
+work = os.path.join(os.path.dirname(os.path.abspath(__file__)), sub)
+lift_root = os.path.join(port_dir, sub)
 os.makedirs(image_dir, exist_ok=True)
 
 

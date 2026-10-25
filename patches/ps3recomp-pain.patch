@@ -120,6 +120,77 @@ index 7fa8cab..d1b56ba 100644
          /* Release everything on focus loss, or a key held while alt-tabbing
           * would stay down forever. */
          hs->buttons = 0;
+diff --git a/libs/network/cellNetCtl.c b/libs/network/cellNetCtl.c
+index c7926c0..db9f1f6 100644
+--- a/libs/network/cellNetCtl.c
++++ b/libs/network/cellNetCtl.c
+@@ -369,3 +369,44 @@ s32 cellNetCtlNetStartDialogUnloadAsync(CellNetCtlNetStartDialogResult* result)
+     netstart_broadcast(CELL_SYSUTIL_NET_CTL_NETSTART_UNLOADED);
+     return CELL_OK;
+ }
++
++/* ---------------------------------------------------------------------------
++ * cellGameUpdate (exported by the cellNetCtl library): the title-update check a
++ * game runs at boot (PAIN 07.60). Offline there is never an update: the check
++ * completes with NO_UPDATE through the title's callback, delivered on its next
++ * cellSysutilCheckCallback, as RPCS3 does.
++ * -----------------------------------------------------------------------*/
++enum { GAMEUPDATE_NO_UPDATE = 0, GAMEUPDATE_FINISHED = 5 };
++/* CellGameUpdateResult {s32 status; s32 error_code; char app_ver[6]; pad[2]} handed to
++ * the callback: a fixed guest scratch block after the virtual camera's frame memory. */
++#define GAMEUPDATE_RESULT_EA 0x03280000u
++
++static void gameupdate_complete(u32 cb_opd, u32 userdata, s32 status, int ex)
++{
++    vm_write32(GAMEUPDATE_RESULT_EA + 0, (u32)status);
++    vm_write32(GAMEUPDATE_RESULT_EA + 4, 0);
++    vm_write32(GAMEUPDATE_RESULT_EA + 8, 0);
++    vm_write32(GAMEUPDATE_RESULT_EA + 12, 0);
++    printf("[cellGameUpdate] check -> status %d (offline)\n", status);
++    if (ex) cellSysutilQueueGuestCallback(cb_opd, GAMEUPDATE_RESULT_EA, userdata);   /* cb(result*, userdata) */
++    else { const u64 a[8] = {(u64)status, 0, userdata, 0, 0, 0, 0, 0};             /* cb(status, error, userdata) */
++           cellSysutilQueueGuestCallbackArgs(cb_opd, a); }
++}
++
++s32 cellGameUpdateInit(void) { return CELL_OK; }
++s32 cellGameUpdateTerm(void) { return CELL_OK; }
++
++s32 cellGameUpdateCheckStartAsync(u32 param, u32 cb_func, u32 userdata)
++{ (void)param; gameupdate_complete(cb_func, userdata, GAMEUPDATE_NO_UPDATE, 0); return CELL_OK; }
++s32 cellGameUpdateCheckFinishAsync(u32 cb_func, u32 userdata)
++{ gameupdate_complete(cb_func, userdata, GAMEUPDATE_FINISHED, 0); return CELL_OK; }
++s32 cellGameUpdateCheckStartWithoutDialogAsync(u32 cb_func, u32 userdata)
++{ gameupdate_complete(cb_func, userdata, GAMEUPDATE_NO_UPDATE, 0); return CELL_OK; }
++s32 cellGameUpdateCheckAbort(void) { return CELL_OK; }
++
++s32 cellGameUpdateCheckStartAsyncEx(u32 param, u32 cb_func, u32 userdata)
++{ (void)param; gameupdate_complete(cb_func, userdata, GAMEUPDATE_NO_UPDATE, 1); return CELL_OK; }
++s32 cellGameUpdateCheckFinishAsyncEx(u32 cb_func, u32 userdata)
++{ gameupdate_complete(cb_func, userdata, GAMEUPDATE_FINISHED, 1); return CELL_OK; }
++s32 cellGameUpdateCheckStartWithoutDialogAsyncEx(u32 cb_func, u32 userdata)
++{ gameupdate_complete(cb_func, userdata, GAMEUPDATE_NO_UPDATE, 1); return CELL_OK; }
+diff --git a/libs/network/cellNetCtl.h b/libs/network/cellNetCtl.h
+index c5ab148..fc16b66 100644
+--- a/libs/network/cellNetCtl.h
++++ b/libs/network/cellNetCtl.h
+@@ -187,6 +187,17 @@ s32 cellNetCtlNetStartDialogLoadAsync(const CellNetCtlNetStartDialogParam* param
+ s32 cellNetCtlNetStartDialogAbortAsync(void);
+ s32 cellNetCtlNetStartDialogUnloadAsync(CellNetCtlNetStartDialogResult* result);
+ 
++/* cellGameUpdate: offline title-update check (always NO_UPDATE). Pointers are guest EAs. */
++s32 cellGameUpdateInit(void);
++s32 cellGameUpdateTerm(void);
++s32 cellGameUpdateCheckStartAsync(u32 param, u32 cb_func, u32 userdata);
++s32 cellGameUpdateCheckFinishAsync(u32 cb_func, u32 userdata);
++s32 cellGameUpdateCheckStartWithoutDialogAsync(u32 cb_func, u32 userdata);
++s32 cellGameUpdateCheckAbort(void);
++s32 cellGameUpdateCheckStartAsyncEx(u32 param, u32 cb_func, u32 userdata);
++s32 cellGameUpdateCheckFinishAsyncEx(u32 cb_func, u32 userdata);
++s32 cellGameUpdateCheckStartWithoutDialogAsyncEx(u32 cb_func, u32 userdata);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
 index 19a8516..789d570 100644
 --- a/libs/spurs/cellSpurs.c
@@ -5488,7 +5559,7 @@ index a52a2e1..c10f695 100644
  #ifdef __cplusplus
  }
 diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
-index 4d54b72..5a49e74 100644
+index 4d54b72..adc6f73 100644
 --- a/runtime/ppu/ppu_fs.cpp
 +++ b/runtime/ppu/ppu_fs.cpp
 @@ -13,6 +13,7 @@
@@ -5499,6 +5570,42 @@ index 4d54b72..5a49e74 100644
  #include "ppu_recomp.h"      /* ppu_context */
  #include "../../libs/filesystem/edat.h"
  #include "ps3emu/nid.h"      /* ps3_compute_nid */
+@@ -222,6 +223,7 @@ static int fd_alloc_dir(DIR* d)
+ }
+ 
+ /* ---- handlers ---- */
++static int host_mkdir_p(const char* path);   /* below, with cellFsMkdir */
+ static void cellFsOpen(ppu_context* ctx)
+ {
+     char gpath[1024], hpath[1100];
+@@ -248,6 +250,27 @@ static void cellFsOpen(ppu_context* ctx)
+     if (flags & CELL_FS_O_TRUNC)  oflags |= O_TRUNC;
+     if (flags & CELL_FS_O_APPEND) oflags |= O_APPEND;
+ 
++    /* PS3_BDVD_WRITES=<host dir>: a write open under /dev_bdvd lands there (same
++     * relative path) instead of in the host disc tree, and sys_fs.c's fallback
++     * reads it back after the update overlay (PS3_BDVD_OVERLAY) and before the
++     * disc. PAIN 07.60 "installs" CacheData.pak onto its USRDIR (RPCS3's disc
++     * folder is writable too); written over the overlay, the pak's disc-era
++     * copies replaced the update's newer files, and refused (read-only), the
++     * install never finished. */
++    {
++        static const char* wd = (const char*)1;
++        if (wd == (const char*)1) { wd = getenv("PS3_BDVD_WRITES"); if (wd && !*wd) wd = NULL; }
++        if (wd && (acc != CELL_FS_O_RDONLY || (flags & (CELL_FS_O_CREAT | CELL_FS_O_TRUNC | CELL_FS_O_APPEND)))
++            && strncmp(gpath, "/dev_bdvd/", 10) == 0) {
++            const char* u = strstr(gpath, "/PS3_GAME/USRDIR/");
++            snprintf(hpath, sizeof hpath, "%s/%s", wd, u ? u + 17 : gpath + 10);
++            for (char* q = hpath; *q; q++) if (*q == '\\') *q = '/';
++            char dir[1100]; snprintf(dir, sizeof dir, "%s", hpath);
++            char* slash = strrchr(dir, '/');
++            if (slash) { *slash = 0; host_mkdir_p(dir); }
++        }
++    }
++
+     /* A bare device root ("/dev_bdvd") resolves to a DIRECTORY, and open() on a
+      * directory fails on Windows. Real cellFsOpen answers EISDIR there, and a
+      * title reads that as "the medium is mounted" -- YDKJ probes the disc this
 diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
 index b44816b..ff0fdac 100644
 --- a/runtime/ppu/ppu_hle.cpp
@@ -8061,10 +8168,10 @@ index e8baa92..74345eb 100644
      return CELL_OK;
  }
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
-index f076ef8..6c026e3 100644
+index f076ef8..c782e31 100644
 --- a/runtime/syscalls/sys_fs.c
 +++ b/runtime/syscalls/sys_fs.c
-@@ -96,6 +96,21 @@ extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
+@@ -96,6 +96,33 @@ extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
  void ps3_vfs_ps3game_fallback(char* path, size_t cap)
  {
      struct stat st;
@@ -8078,6 +8185,18 @@ index f076ef8..6c026e3 100644
 +        if (u) {
 +            char alt[1024];
 +            if (snprintf(alt, sizeof alt, "%s/%s", ov, u + 17) < (int)sizeof alt) {
++                fs_normalize_sep(alt);
++                if (stat(alt, &st) == 0 && !(st.st_mode & S_IFDIR)) { snprintf(path, cap, "%s", alt); return; }
++            }
++        }
++        /* PS3_BDVD_WRITES=<host dir>: files the title wrote under /dev_bdvd
++         * (ppu_fs.cpp cellFsOpen puts them there), read back after the overlay. */
++        static const char* wd = (const char*)1;
++        if (wd == (const char*)1) { wd = getenv("PS3_BDVD_WRITES"); if (wd && !*wd) wd = NULL; }
++        const char* w = wd ? strstr(path, "/PS3_GAME/USRDIR/") : NULL;
++        if (w) {
++            char alt[1024];
++            if (snprintf(alt, sizeof alt, "%s/%s", wd, w + 17) < (int)sizeof alt) {
 +                fs_normalize_sep(alt);
 +                if (stat(alt, &st) == 0 && !(st.st_mode & S_IFDIR)) { snprintf(path, cap, "%s", alt); return; }
 +            }
@@ -8523,3 +8642,225 @@ index 0000000..b15674d
 +
 +if __name__ == '__main__':
 +    main()
+diff --git a/libs/network/sceAd.c b/libs/network/sceAd.c
+new file mode 100644
+index 0000000..d741497
+--- /dev/null
++++ b/libs/network/sceAd.c
+@@ -0,0 +1,39 @@
++/*
++ * ps3recomp - libad HLE (see sceAd.h). Only the functions whose names match the
++ * imported NIDs are here; the other libad imports fall to the dispatcher's
++ * unresolved path, which no title reaches without an open context.
++ */
++
++#include "sceAd.h"
++#include <stdio.h>
++
++static void ad_log(const char* fn)
++{
++    static int n = 0;
++    if (n++ < 8) fprintf(stderr, "[libad] %s: offline, no ad context\n", fn);
++}
++
++s32 sceAdAsyncOpenContext(u32 a0, u32 a1, u32 a2, u32 a3)
++{
++    (void)a0; (void)a1; (void)a2; (void)a3;
++    ad_log("sceAdAsyncOpenContext");
++    return (s32)SCE_AD_ERROR_NOT_AVAILABLE;
++}
++
++s32 sceAdAsyncConnectContext(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; ad_log("sceAdAsyncConnectContext"); return (s32)SCE_AD_ERROR_NOT_AVAILABLE; }
++
++s32 sceAdAsyncFlushReports(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; return (s32)SCE_AD_ERROR_NOT_AVAILABLE; }
++
++s32 sceAdAsyncCloseContext(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; return CELL_OK; }
++
++s32 sceAdGetAssetInfo(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; return (s32)SCE_AD_ERROR_NOT_AVAILABLE; }
++
++s32 sceAdGetSpaceInfo(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; return (s32)SCE_AD_ERROR_NOT_AVAILABLE; }
++
++s32 sceAdGetConnectionInfo(u32 ctx, u32 a1, u32 a2)
++{ (void)ctx; (void)a1; (void)a2; return (s32)SCE_AD_ERROR_NOT_AVAILABLE; }
+diff --git a/libs/network/sceAd.h b/libs/network/sceAd.h
+new file mode 100644
+index 0000000..1a2baf6
+--- /dev/null
++++ b/libs/network/sceAd.h
+@@ -0,0 +1,33 @@
++/*
++ * ps3recomp - libad (in-game advertising: libad_core, libad_async, libad_billboard_util) HLE
++ *
++ * Offline: there is no ad server, so a context never opens. Titles that ship
++ * ads (PAIN 07.60) treat a failed open as "no ads" and carry on.
++ */
++
++#ifndef PS3RECOMP_SCE_AD_H
++#define PS3RECOMP_SCE_AD_H
++
++#include "ps3emu/ps3types.h"
++#include "ps3emu/error_codes.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Not the firmware's code (unknown): any negative value reads as failure. */
++#define SCE_AD_ERROR_NOT_AVAILABLE 0x80029A01
++
++s32 sceAdAsyncOpenContext(u32 a0, u32 a1, u32 a2, u32 a3);
++s32 sceAdAsyncConnectContext(u32 ctx, u32 a1, u32 a2);
++s32 sceAdAsyncFlushReports(u32 ctx, u32 a1, u32 a2);
++s32 sceAdAsyncCloseContext(u32 ctx, u32 a1, u32 a2);
++s32 sceAdGetAssetInfo(u32 ctx, u32 a1, u32 a2);
++s32 sceAdGetSpaceInfo(u32 ctx, u32 a1, u32 a2);
++s32 sceAdGetConnectionInfo(u32 ctx, u32 a1, u32 a2);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* PS3RECOMP_SCE_AD_H */
+diff --git a/libs/system/cellSearch.c b/libs/system/cellSearch.c
+new file mode 100644
+index 0000000..040217d
+--- /dev/null
++++ b/libs/system/cellSearch.c
+@@ -0,0 +1,84 @@
++/*
++ * ps3recomp - cellSearch HLE: an empty, offline media library (see cellSearch.h).
++ */
++
++#include "cellSearch.h"
++#include "cellSysutil.h"                    /* cellSysutilQueueGuestCallbackArgs */
++#include "../../runtime/ppu/ppu_memory.h"   /* vm_write32 */
++#include <stdio.h>
++
++enum {
++    CELL_SEARCH_EVENT_INITIALIZE_RESULT = 1,
++    CELL_SEARCH_EVENT_FINALIZE_RESULT = 2,
++    CELL_SEARCH_EVENT_LISTSEARCH_RESULT = 3,
++    CELL_SEARCH_EVENT_CONTENTSEARCH_INLIST_RESULT = 4,
++    CELL_SEARCH_EVENT_CONTENTSEARCH_RESULT = 5,
++};
++
++/* CellSearchResultParam {s32 searchId; u32 resultNum} handed to the callback: a fixed
++ * guest scratch block beside cellGameUpdate's (libs/network/cellNetCtl.c). */
++#define SEARCH_RESULT_EA 0x03280100u
++
++static u32 s_func, s_userdata, s_next_id = 1;
++static int s_init;
++
++/* func(CellSearchEvent event, int result, const void* param, void* userData) */
++static void search_event(u32 event, u32 param)
++{
++    const u64 a[8] = {event, CELL_OK, param, s_userdata, 0, 0, 0, 0};
++    cellSysutilQueueGuestCallbackArgs(s_func, a);
++}
++
++static s32 search_start(u32 event, u32 outSearchId)
++{
++    if (!s_init) return (s32)CELL_SEARCH_ERROR_NOT_INITIALIZED;
++    if (!outSearchId) return (s32)CELL_SEARCH_ERROR_PARAM;
++    const u32 id = s_next_id++;
++    vm_write32(outSearchId, id);
++    vm_write32(SEARCH_RESULT_EA + 0, id);
++    vm_write32(SEARCH_RESULT_EA + 4, 0);   /* nothing found */
++    search_event(event, SEARCH_RESULT_EA);
++    return CELL_OK;
++}
++
++s32 cellSearchInitialize(u32 mode, u32 container, u32 func, u32 userData)
++{
++    (void)mode; (void)container;
++    if (s_init) return (s32)CELL_SEARCH_ERROR_ALREADY_INITIALIZED;
++    if (!func) return (s32)CELL_SEARCH_ERROR_PARAM;
++    s_func = func; s_userdata = userData; s_init = 1;
++    printf("[cellSearch] Initialize: empty media library (offline)\n");
++    search_event(CELL_SEARCH_EVENT_INITIALIZE_RESULT, 0);
++    return CELL_OK;
++}
++
++s32 cellSearchFinalize(void)
++{
++    if (!s_init) return (s32)CELL_SEARCH_ERROR_NOT_INITIALIZED;
++    s_init = 0;
++    search_event(CELL_SEARCH_EVENT_FINALIZE_RESULT, 0);
++    return CELL_OK;
++}
++
++s32 cellSearchStartListSearch(u32 type, u32 sortOrder, u32 outSearchId)
++{ (void)type; (void)sortOrder; return search_start(CELL_SEARCH_EVENT_LISTSEARCH_RESULT, outSearchId); }
++
++s32 cellSearchStartContentSearchInList(u32 listId, u32 sortKey, u32 sortOrder, u32 outSearchId)
++{ (void)listId; (void)sortKey; (void)sortOrder; return search_start(CELL_SEARCH_EVENT_CONTENTSEARCH_INLIST_RESULT, outSearchId); }
++
++s32 cellSearchStartContentSearch(u32 type, u32 sortKey, u32 sortOrder, u32 outSearchId)
++{ (void)type; (void)sortKey; (void)sortOrder; return search_start(CELL_SEARCH_EVENT_CONTENTSEARCH_RESULT, outSearchId); }
++
++s32 cellSearchGetContentInfoByOffset(u32 searchId, s32 offset, u32 infoBuffer, u32 outContentType, u32 outContentId)
++{ (void)searchId; (void)offset; (void)infoBuffer; (void)outContentType; (void)outContentId;
++  return (s32)CELL_SEARCH_ERROR_OUT_OF_RANGE; }
++
++s32 cellSearchGetContentInfoByContentId(u32 contentId, u32 infoBuffer, u32 outContentType)
++{ (void)contentId; (void)infoBuffer; (void)outContentType; return (s32)CELL_SEARCH_ERROR_OUT_OF_RANGE; }
++
++s32 cellSearchGetMusicSelectionContext(u32 searchId, u32 contentId, u32 repeatMode, u32 option, u32 outContext)
++{ (void)searchId; (void)contentId; (void)repeatMode; (void)option; (void)outContext;
++  return (s32)CELL_SEARCH_ERROR_NOT_SUPPORTED_CONTEXT; }
++
++s32 cellSearchEnd(u32 searchId)
++{ (void)searchId; return s_init ? CELL_OK : (s32)CELL_SEARCH_ERROR_NOT_INITIALIZED; }
+diff --git a/libs/system/cellSearch.h b/libs/system/cellSearch.h
+new file mode 100644
+index 0000000..977eff6
+--- /dev/null
++++ b/libs/system/cellSearch.h
+@@ -0,0 +1,42 @@
++/*
++ * ps3recomp - cellSearch HLE (cellSearchUtility: the XMB music/photo/video library,
++ * used by games for custom soundtracks).
++ *
++ * Offline and empty: initialization and finalization complete through the title's
++ * callback (delivered on its next cellSysutilCheckCallback), every search finds
++ * nothing. PAIN 07.60 waits for the INITIALIZE_RESULT event before its front end.
++ * Pointer and callback parameters are guest EAs.
++ */
++
++#ifndef PS3RECOMP_CELL_SEARCH_H
++#define PS3RECOMP_CELL_SEARCH_H
++
++#include "ps3emu/ps3types.h"
++#include "ps3emu/error_codes.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define CELL_SEARCH_ERROR_PARAM               0x8002C801
++#define CELL_SEARCH_ERROR_ALREADY_INITIALIZED 0x8002C805
++#define CELL_SEARCH_ERROR_NOT_INITIALIZED     0x8002C806
++#define CELL_SEARCH_ERROR_OUT_OF_RANGE        0x8002C80C
++#define CELL_SEARCH_ERROR_INVALID_SEARCHID    0x8002C80D
++#define CELL_SEARCH_ERROR_NOT_SUPPORTED_CONTEXT 0x8002C80F
++
++s32 cellSearchInitialize(u32 mode, u32 container, u32 func, u32 userData);
++s32 cellSearchFinalize(void);
++s32 cellSearchStartListSearch(u32 type, u32 sortOrder, u32 outSearchId);
++s32 cellSearchStartContentSearchInList(u32 listId, u32 sortKey, u32 sortOrder, u32 outSearchId);
++s32 cellSearchStartContentSearch(u32 type, u32 sortKey, u32 sortOrder, u32 outSearchId);
++s32 cellSearchGetContentInfoByOffset(u32 searchId, s32 offset, u32 infoBuffer, u32 outContentType, u32 outContentId);
++s32 cellSearchGetContentInfoByContentId(u32 contentId, u32 infoBuffer, u32 outContentType);
++s32 cellSearchGetMusicSelectionContext(u32 searchId, u32 contentId, u32 repeatMode, u32 option, u32 outContext);
++s32 cellSearchEnd(u32 searchId);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* PS3RECOMP_CELL_SEARCH_H */
