@@ -1,0 +1,4 @@
+# REPAIN texture replacements: <hash> <png path relative to work\mods\>
+# Hashes: run with PAIN_TEX_LIST=1 and read the [TEXLIST] lines.
+# Title screen and main menu PAIN logo (512x256 DXT5)
+CCC00DF2 repain_logo.png

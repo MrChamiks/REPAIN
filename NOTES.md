@@ -997,3 +997,23 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   thin text in motion and at screen borders (content entering the frame). PAIN_FI_INTERVAL=n (diagnostic).
 - Seen 3x early on (before the min-draws gate): the loading screen lock-up (LWM-BLOCK tid=1 owner=4) and a
   replay stop after the level appeared; 8 runs since without either. Watch for it.
+
+## Menus, language, mods (25 Oct, late)
+- Main-menu locks = progression: save key `T_TUTORIAL` (SYS-DATA is a flat table of 20-byte entries: NUL-padded
+  16-byte key + BE float; `work\save_set.py` lists/sets them). cellSaveData.c now has `g_savedata_file_hook`
+  (after READ, before WRITE at offset 0); port/pain_prx.cpp sets T_TUTORIAL=1 there (PAIN_NO_UNLOCK=1 off).
+  Single player, Multiplayer, Trophy room unlocked; Online stays locked (no PSN).
+- Game language: F1 "Langue du jeu" -> lang= (0 auto, 1 en, 2 fr, 3 de, 4 es, 5 it) -> port/main.cpp sets
+  PS3_LANG at start (cellSysutil). Verified: PS3_LANG=en gives the English menus. The overlay itself is
+  translated in those 5 languages (Auto = Windows' UI language), live.
+- Texture replacement: backend hashes each (re)uploaded texture (FNV-1a over guest bytes), asks
+  `g_rsx_tex_replace`; port/pain_mods.cpp reads work\mods\textures.txt and decodes the PNG with WIC, fitted into a
+  canvas of the original's aspect (centred, transparent margins, premultiplied bilinear). PAIN logo (title +
+  main menu) = hash CCC00DF2 (512x256 DXT5) -> work\mods\repain_logo.png. `work\png_key.py` keys out a dark
+  background (border flood fill, protect box, rim regrow) if a logo comes without alpha.
+- Frame interpolation quality: `PAIN_FI_EVAL=1` (+ `work\fi_eval.ps1 -Fly`) synthesises the middle of (N-2, N) and
+  measures it against the real N-1 (mean abs error vs plain blend vs repeat). Flight: 0.551 -> 0.485 of the
+  blend's error with the full-resolution sub-pixel refinement pass (FI_MVR). Parameter tweaks: no effect.
+  Bicubic final reads (PAIN_FI_P 14th value = 1) not better on that metric; default bilinear. `PAIN_FI_P` tunes.
+- The loading-screen lock-up happened once with interpolation never active (0 [FI] lines): it is the known
+  intermittent bug, not interpolation.

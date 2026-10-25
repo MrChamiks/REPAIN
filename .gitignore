@@ -29,6 +29,7 @@
 !/work/jobs_orig/
 !/work/tests/
 !/work/recompiled/
+!/work/mods/
 
 __pycache__/
 *.pyc

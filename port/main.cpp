@@ -69,6 +69,7 @@ void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initiali
 void     ppu_fs_register(void);               /* cellFs over the real game directory */
 void     pain_prx_register_hle(void);         /* pain_prx.cpp: level-script PRX loading */
 extern "C" void ppu_vm_inline_refresh(void);   /* ppu_loader.cpp: inline-access spans */
+extern "C" int rsx_setting_int(const char* key, int def);   /* rsx_d3d12_backend.c: repain_settings.ini */
 extern "C" void pain_prof_start(void);      /* pain_prof.cpp: PAIN_PROF sampling profiler */
 extern "C" int g_spu_fast_float;           /* spu_workload.c: SPU threads switch MXCSR (SPU_FAST_FLOAT) */
 void     lv2_init_syscalls(void);             /* the lv2 syscall table */
@@ -473,6 +474,12 @@ int main(int argc, char** argv)
      * were ~90% busy and the RSX waited on their output -- 38 -> 35 ms frames. A
      * fourth lane measured the same. SPURS_EXTRA_SPUS=none disables it. */
     if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1");
+    /* Game language from the F1 overlay (lang= in repain_settings.ini: 0 = the
+     * system's, then the languages PAIN ships). cellSysutil reads PS3_LANG. */
+    {
+      static const char* codes[] = { NULL, "PS3_LANG=en", "PS3_LANG=fr", "PS3_LANG=de", "PS3_LANG=es", "PS3_LANG=it" };
+      const int l = rsx_setting_int("lang", 0);
+      if (!getenv("PS3_LANG") && l > 0 && l < (int)(sizeof codes / sizeof codes[0])) _putenv(codes[l]); }
     /* The lifted SPU images are built with SPU_FAST_FLOAT: their threads run
      * with MXCSR = round toward zero + FTZ + DAZ. SPU_FP_RN=1 leaves the host
      * default (A/B test: results then round to nearest). */

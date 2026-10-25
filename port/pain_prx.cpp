@@ -310,8 +310,34 @@ static DWORD WINAPI pain_dump_thread(LPVOID)
     return 0;
 }
 
+/* Progression: the main menu locks Single player / Multiplayer / Trophy room until
+ * the tutorial (Crash Course) is done -- save key T_TUTORIAL in SYS-DATA, a flat
+ * table of 20-byte entries (NUL-padded 16-byte key, big-endian float). The port
+ * marks it done on every load and save. PAIN_NO_UNLOCK=1 keeps the game's rule. */
+extern "C" void (*g_savedata_file_hook)(const char* save_path, const char* name, int is_write,
+                                        void* buf, uint32_t size);
+static void pain_save_hook(const char*, const char* name, int, void* buf, uint32_t size)
+{
+    if (!name || strcmp(name, "SYS-DATA") || !buf) return;
+    uint8_t* d = (uint8_t*)buf;
+    static const uint8_t one[4] = { 0x3F, 0x80, 0x00, 0x00 };   /* 1.0f */
+    uint32_t o = 0;
+    for (; o + 20 <= size && d[o]; o += 20)
+        if (!memcmp(d + o, "T_TUTORIAL", 11)) { memcpy(d + o + 16, one, 4); return; }
+    if (o + 20 > size) return;
+    memset(d + o, 0, 16); memcpy(d + o, "T_TUTORIAL", 10); memcpy(d + o + 16, one, 4);
+    fprintf(stderr, "[pain-save] T_TUTORIAL set: every main-menu mode unlocked\n");
+}
+
+/* Texture replacement (pain_mods.cpp: work\mods\textures.txt). */
+extern "C" int (*g_rsx_tex_replace)(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
+                                    uint8_t** rgba);
+extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+
 extern "C" void pain_prx_register_hle(void)
 {
+    if (!getenv("PAIN_NO_UNLOCK")) g_savedata_file_hook = pain_save_hook;
+    g_rsx_tex_replace = pain_tex_replace;
     if (getenv("PAIN_DUMP")) CreateThread(NULL, 0, pain_dump_thread, NULL, 0, NULL);
     if (getenv("PAIN_PEEK")) CreateThread(NULL, 0, pain_peek_thread, NULL, 0, NULL);
     ps3_hle_register_ctx(ps3_compute_nid("sys_prx_load_module"), "sys_prx_load_module",
