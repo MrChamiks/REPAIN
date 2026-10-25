@@ -963,3 +963,19 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   `PAIN_FP_EXPR=<expr>` with `FP_TEX_FP=<fp>` (expr <= ~200 chars; textures are rsx_texN in most programs),
   rsxcap CLEAR lines now carry z=/s=, `work\menu_shot.ps1`, PAIN_DUMP + a DXT1 decoder for textures.
 - Perf after these fixes NOT re-measured on an idle machine (Le Comptoir was running: 36.8 ms, polluted).
+
+## Internal resolution + settings overlay (25 Oct, evening)
+- `PAIN_RES_SCALE=1..4` or `res_scale=` in `work\repain_settings.ini` (rsx_d3d12_backend.c, s_rs): swap chain,
+  every target up to 2x the display (rs_factor) and their depth buffers are created at scale x guest size
+  (OffRT.pw/ph = physical, w/h stay the guest's for lookups); pass/draw viewports scaled; WPOS reads divide
+  SV_POSITION back (`_rsx_wpos`, RSX_RES_SCALE define injected only into programs that read WPOS); the
+  2048x2048 shadow map keeps its size; DXGI stretches the scaled swap chain to the window.
+  * Scaled targets skip the CPU-initialised upload from guest memory. An earlier "keep it unscaled when guest
+    memory is non-zero" rule left one target at 1280x720 next to a 2560x1440 shared depth buffer -> corrupt
+    top-left quarter. Every screen-sized target is scaled now.
+  * x2 heavy view: 26-29 FPS (PERF lines), clean in level and menu.
+- Overlay (F1): GDI text in a DIB -> one BGRA texture -> blended quad before present (own root signature/PSO,
+  descriptor SRV_HEAP_SIZE: slot 30 belonged to the texture cache's 1+slot SRVs and broke both the panel and
+  the scene). Items: internal resolution (saved, next start), vsync (live), FPS counter (live). Keys go to
+  the overlay while it is open (`g_pad_keyboard_blocked` in cellPad.c); Esc closes it instead of quitting.
+- `work\postkey.ps1 -Keys F1,DOWN,...` posts keys to the bench instance's window (by class + live.pid, no focus).
