@@ -940,3 +940,7 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   * black background: op000 resolves two 2560x720 surfaces (0x790000 ARGB + 0x1690000), the 2x-MSAA scene
     buffers the levels also composite from -- both all zero: the menu's 3D backdrop pass is never submitted
     (all 107 draws of the frame go to the display buffer = UI only). Cause not found yet.
+  * FIXED: the black backdrop was `SCREEN_AS_TEX` (rsx_d3d12_backend.c, default on): every 1280x720 sampler
+    source was replaced by the frame copy. PAIN's title/menu paper is a 1280x720 DXT1 (LN) at 0xC3B9B800
+    (dumped with PAIN_DUMP and decoded: intact). DXT formats are now never substituted. Levels never hit the
+    substitution (0 [SCREENTEX] lines in a level run).
