@@ -1103,3 +1103,20 @@ CacheFlags). game\update760_install holds ~8000 installed files (ignored by git)
 Still unresolved, harmless so far: cellVideoOutGetScreenSize, cellCameraGetBufferInfoEx, sceNpManagerGetAccountRegion.
 EDATs of DLC not owned fail "for DRM Reading" (normal without the licences). The REPAIN logo replacement does
 not hit the 07.60 title texture (different hash).
+
+## 07.60 levels: all 159 scripts lifted, PAINdemonium Downtown loads then hangs (26 Oct, night)
+- `PAIN_PRX_SUBDIR=prx760 python work/build_level_prx.py ps3recomp game/prx760 port game/prx760_lifted all`:
+  159 modules, ~8 min, 505 MB of C++ (port\prx760, not in git: regenerate). Full build760 ~6 min.
+- `work\lvl760.ps1 [-Name x] [-Env @{}] [-Keep]`: boot, title, main menu (REPAIN logo shows: same texture hash
+  CCC00DF2 as 03.43), Single player, Downtown, PAINdemonium, Jarvis, loading screen, "Continue".
+- Reached: character select (full 07.60 roster), loading screen, `Downtown__SinglePlayer__FreePlay` loaded and
+  module_start -> 0, "FreePlay_Script Script Initializing". Then it hangs right after
+  "Loading sound bank .../Audio/PS3Banks/CITY_FX.bnk": no more flips (window title frozen), ~4 cores busy.
+  Profile (PAIN_PROF at 190 s): main thread spins on cellSyncMutexTryLock (func_00523904 <- ... <- func_000BC47C);
+  the job-manager PM (pain_pm, identical to 03.43's: fingerprint match) polls ea 0x010B9C00 at LS 0x255C until
+  the 30 s DMA-repeat guard halts its lanes (a symptom, not the cause).
+- Lead: 03.43 never loaded a sound bank in a level (it asked for ".../PS3Banks/" with an empty name, failed,
+  went on), so the SCREAM bank-load path and its SPU side are untested. Next: find who should release the cellSync
+  mutex (which SPU job/task), e.g. SPU_INTERP_LOG / resident-module logs without the 32-line cap, or make the
+  bank name come out empty again as a test.
+- Runtime: cellVideoOutGetScreenSize -> VALUE_IS_NOT_SET (was unresolved, CELL_OK with garbage).

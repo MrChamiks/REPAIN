@@ -40,3 +40,7 @@ __pycache__/
 
 # official title-update data merged by work/update_merge.py: 1.3 GB, rebuilt from the Sony pkgs
 /game/update*/
+
+# 07.60 lifted level scripts: 505 MB of generated C++ + images, rebuilt by work/build_level_prx.py (NOTES)
+/port/prx760/
+/game/prx760_lifted/

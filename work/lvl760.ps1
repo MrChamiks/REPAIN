@@ -1,0 +1,27 @@
+# lvl760.ps1 [-Name x] [-Env @{}] [-Keep] -- 07.60 build: boot, title, main menu, Single player, Downtown,
+# PAINdemonium, Jarvis, then "Continue" into the level (work\lvl760_<Name>\, screenshots s*.png).
+# The timings are the ones that worked on 26 Oct (install already done, game\update760_install filled).
+param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Keep)
+$work = 'D:\PainRecomp\work'; $out = "$work\lvl760_$Name"
+Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $out | Out-Null
+$pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1' }
+foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
+foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
+$p = Start-Process -FilePath 'D:\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+     -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
+$p.Id | Set-Content "$work\live.pid"
+function Press($m, $w = 4) { "$m 12" | Set-Content -NoNewline $pad; Start-Sleep $w }
+function Shot($n) { & "$work\shot.ps1" "$out\$n.png" }
+try {
+    Start-Sleep 30; foreach ($i in 1..8) { Press 0x0008 }
+    Press 0x0008 6; foreach ($i in 1..4) { Press 0x0008 5 }; Shot s1_menu
+    foreach ($i in 1..3) { Press 0x4000 5 }; Shot s2_challenge
+    Press 0x4000 8; Start-Sleep 25; Shot s3_character
+    foreach ($i in 1..3) { Press 0x4000 5 }; Start-Sleep 30; Shot s4_loading
+    Press 0x4000 10; Start-Sleep 10; Shot s5_level
+    "level shots: $out"
+} finally {
+    foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null) }
+    if (-not $Keep -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+}
