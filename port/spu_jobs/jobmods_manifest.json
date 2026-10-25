@@ -1,0 +1,123 @@
+[
+  {
+    "name": "jobmod_0100cf54ff7f_e3f20",
+    "prefix": "jobmod_0100cf54ff7f_e3f20_",
+    "base": 16384,
+    "entry": 32544,
+    "entry_off": 16160,
+    "sig": "43165a8242bcf90243d6eb8200003f20",
+    "size": 17072,
+    "funcs": 298,
+    "unsupported": 9
+  },
+  {
+    "name": "jobmod_1fd54e2476d4_e45a0",
+    "prefix": "jobmod_1fd54e2476d4_e45a0_",
+    "base": 16384,
+    "entry": 34208,
+    "entry_off": 17824,
+    "sig": "42d0228242c92f02421c1182000045a0",
+    "size": 18736,
+    "funcs": 299,
+    "unsupported": 22
+  },
+  {
+    "name": "jobmod_20941b40bd01_e1b38",
+    "prefix": "jobmod_20941b40bd01_e1b38_",
+    "base": 16384,
+    "entry": 23352,
+    "entry_off": 6968,
+    "sig": "4316428242ca4f024217918200001b38",
+    "size": 14384,
+    "funcs": 836,
+    "unsupported": 16
+  },
+  {
+    "name": "jobmod_444ccc695910_ef78",
+    "prefix": "jobmod_444ccc695910_ef78_",
+    "base": 16384,
+    "entry": 20344,
+    "entry_off": 3960,
+    "sig": "4203008242574b024360c98200000f78",
+    "size": 4400,
+    "funcs": 214,
+    "unsupported": 0
+  },
+  {
+    "name": "jobmod_5bb8117e8e54_e11b00",
+    "prefix": "jobmod_5bb8117e8e54_e11b00_",
+    "base": 16384,
+    "entry": 88832,
+    "entry_off": 72448,
+    "sig": "43158a82430b630243a1038200011b00",
+    "size": 76992,
+    "funcs": 622,
+    "unsupported": 35
+  },
+  {
+    "name": "jobmod_707d22efcb7c_e80",
+    "prefix": "jobmod_707d22efcb7c_e80_",
+    "base": 16384,
+    "entry": 16512,
+    "entry_off": 128,
+    "sig": "42f2128242c171024216918200000080",
+    "size": 65920,
+    "funcs": 853,
+    "unsupported": 795
+  },
+  {
+    "name": "jobmod_a88928b046a0_e3000",
+    "prefix": "jobmod_a88928b046a0_e3000_",
+    "base": 16384,
+    "entry": 28672,
+    "entry_off": 12288,
+    "sig": "42cb2e8243c74f02425eb98200003000",
+    "size": 13920,
+    "funcs": 605,
+    "unsupported": 16
+  },
+  {
+    "name": "jobmod_b245edefff5f_e6080",
+    "prefix": "jobmod_b245edefff5f_e6080_",
+    "base": 16384,
+    "entry": 41088,
+    "entry_off": 24704,
+    "sig": "42764482438f430242f1278200006080",
+    "size": 28976,
+    "funcs": 579,
+    "unsupported": 107
+  },
+  {
+    "name": "jobmod_bb5269af40a9_e80",
+    "prefix": "jobmod_bb5269af40a9_e80_",
+    "base": 16384,
+    "entry": 16512,
+    "entry_off": 128,
+    "sig": "4265d482438ee9024320698200000080",
+    "size": 71392,
+    "funcs": 931,
+    "unsupported": 582
+  },
+  {
+    "name": "jobmod_c8b081f1835c_e13728",
+    "prefix": "jobmod_c8b081f1835c_e13728_",
+    "base": 16384,
+    "entry": 96040,
+    "entry_off": 79656,
+    "sig": "43bbf882422b03024393138200013728",
+    "size": 110896,
+    "funcs": 1017,
+    "unsupported": 333
+  },
+  {
+    "name": "jobmod_c8f01107b218_ea5e0",
+    "prefix": "jobmod_c8f01107b218_ea5e0_",
+    "base": 16384,
+    "entry": 58848,
+    "entry_off": 42464,
+    "sig": "435d768243ee8302431bf3820000a5e0",
+    "size": 59600,
+    "funcs": 741,
+    "unsupported": 174
+  }
+]

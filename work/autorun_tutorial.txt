@@ -1,0 +1,4 @@
+Theme= Downtown
+Challenge= Tutorial
+Solution= Themes/Downtown/Levels/SinglePlayer/Tutorial/scene_PS3Solution/Solution.chl
+Character= Jarvis

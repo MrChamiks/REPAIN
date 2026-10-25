@@ -1,0 +1,264 @@
+# PAIN (BCES00548) — passation de session (24 oct. 2026, soir)
+
+Recompilation statique du jeu PS3 **PAIN** en exécutable Windows natif (`PainRecomp.exe`), avec ps3recomp.
+Le jeu tourne **sans RPCS3**. RPCS3, dans `tools\`, ne sert que de référence. Le jeu est jouable ; le travail
+porte maintenant sur les performances.
+
+Le journal technique complet est `NOTES.md`, très détaillé. Le présent fichier en est le résumé opérationnel :
+lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
+
+---
+
+## 1. Règles de l'utilisateur (à respecter)
+- **Communiquer en français.**
+- **Travailler en autonomie**, sans demander d'autorisation, sauf pour une action dangereuse pour le PC ou les données.
+- **Plafonds de quota :** s'arrêter à **50 % hebdomadaire** ou à **80 % de la fenêtre de 5 h**.
+  - Vérifier avec `mcp__ccd_session_mgmt__get_usage` avant les étapes lourdes : rebuild complet, benchs.
+  - Au moment de la passation (25 oct., ~2 h 30) : ~39 % hebdo.
+- **Ne rien commiter.** Les modifications de ps3recomp sont sauvegardées dans `patches\ps3recomp-pain.patch`
+  (voir §3).
+- **Aucune installation système, pas de Docker.** Tous les outils sont portables, dans `D:\PainRecomp\tools`.
+- Ne pas confondre avec l'autre projet de l'utilisateur, « Le Comptoir », qui vit dans `D:\LeComptoir` :
+  jamais rien de ce projet dans PainRecomp.
+
+## 2. Feuille de route fixée par l'utilisateur
+1. **30 FPS en jeu sans chute**, même dans les vues les plus lourdes. **C'est la tâche en cours.** Les vues
+   légères sont déjà bloquées à ~31 FPS par le cap 30 FPS du jeu lui-même.
+2. Ensuite, les **problèmes de textures** et une **résolution interne augmentée** façon RPCS3 (1440p/4K puis
+   réduction) :
+   - le personnage Jarvis apparaît rose ;
+   - des artefacts blancs sur les débris et les bords de toits.
+3. Puis une **optimisation générale avec le Steam Deck pour cible** (Zen 2, 4C/8T) : il faut environ 2 à 3 fois
+   moins de CPU par frame.
+4. Plus tard, **60 FPS** : vrai déblocage, ou interpolation d'images (AFMF / FSR3).
+
+L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
+
+## 3. Construire, lancer, mesurer
+- **Build :**
+  - `cmake --build port/build -j 8` avec `tools\cmake\bin`, `tools\ninja` et `tools\llvm\bin` dans le PATH.
+  - Code PPU complet : ~5 min. Code SPU seul : ~40 s.
+  - Sous Git-Bash, pour appeler clang-cl à la main : `MSYS_NO_PATHCONV=1` (sinon `/winsysroot...` est réécrit).
+- **Lancer :** `PlayPain.cmd`, ou directement `port\build\PainRecomp.exe` avec les données du disque dans `game\`.
+- **Bench (`work\bench.ps1`) :**
+  - `bench.ps1 -Seconds 4 -Cap -Name x` : boot, niveau tutoriel, mesure, puis capture dans `work\bench_x\`.
+  - Options : `-Prof` (échantillonnage), `-Env @{VAR='v'}`, `-Menu` (passe par le titre et le menu).
+  - **Phase lourde** = les premières lignes `[PERF]` après « level on screen » (~15–20 M sommets / 20 frames).
+  - **Toujours comparer à nombre de sommets égal** : les fenêtres de mesure tombent sur des scènes différentes,
+    avec un bruit d'environ ±10 %.
+  - Ne pas couper la sortie de bench.ps1 avec `Select-Object -First` : ça arrête le script avant la conversion
+    PNG de la capture.
+- **Image :**
+  - `python work\pngdiff.py work\bench_fph1\cap\frame_00\backbuffer.png <autre>`.
+  - Référence : `bench_fph1`. 0 à ~200 px d'écart = animation, donc normal.
+- **Timeline :**
+  - Lancer avec `-Env @{PS3_FTRACE='31:3:D:\PainRecomp\work\x_trace.txt'}` et `-Seconds 7`.
+  - Puis analyser avec :
+    - `work\ft_main.py` : temps bloqué par frame du thread principal ;
+    - `work\ft_who_runs.py` : qui tourne pendant une attente ;
+    - `work\ft_wake_gap.py` : délai entre la fin d'un job et le réveil ;
+    - `work\ft_q4.py` ;
+    - **`work\ft_frames.py`** : moyenne des frames lourdes (≥ 36 ms) — travail du thread principal, file 4,
+      sémaphore 2, autres. **C'est l'indicateur à suivre**, plus fiable que le FPS ;
+    - `work\ft_chain.py` (qui réveille qui), `work\ft_frame.py` (une frame en détail), `work\ft_obj.py`
+      (ID d'objets d'un site d'attente et leurs émetteurs).
+  - Le niveau apparaît entre ~33 et ~47 s selon le boot. Utiliser une fenêtre large qui **se termine avant
+    l'arrêt du bench**, par ex. `PS3_FTRACE='30:10:...'` avec `-Seconds 12`, sinon la trace n'est pas
+    écrite.
+- **Profil :**
+  - `work\prof_split.py` : répartition par thread ;
+  - `work\prof_top.py` : symboles d'un thread ;
+  - `work\prof_funcs.py` : concentration par fonction d'une image ;
+  - `work\spu_opcost.py` : coût par opération SPU, avec un `.obj` à tables de lignes construit par le script
+    du scratchpad, à recréer ;
+  - `work\prof_annot.py`.
+  - Une mesure `-Prof` n'est lisible **qu'avec l'exe et le `.map` qui l'ont produite** : re-profiler après
+    chaque rebuild.
+- **Validation après un changement :**
+  - capture identique ;
+  - 3 à 4 boots qui atteignent « level on screen » ;
+  - une fois `-Menu`.
+- **Patch :** `git -C ps3recomp diff > patches/ps3recomp-pain.patch`. Le fichier non suivi
+  `ps3recomp/tools/ppu_regcache.py` est ajouté à la suite par
+  `git diff --no-index /dev/null tools/ppu_regcache.py >> ../patches/ps3recomp-pain.patch` (lancé depuis
+  `ps3recomp\`).
+
+## 4. Où on en est (perfs)
+- **Session du 24 oct. au soir — cadence vblank corrigée** (détails : section « The vblank beat… » de
+  `NOTES.md`) :
+  - le sémaphore 2 est le **limiteur 30 FPS du jeu**, posté par son handler vblank ;
+  - nos ticks vblank sortaient du thread qui draine la FIFO RSX. Ils étaient retardés, puis fusionnés en un
+    seul appel du handler, et le thread principal attendait des vblanks déjà passées (~9 ms par frame
+    lourde) ;
+  - correctif : thread vblank dédié à 59,94 Hz (`VBLANK_THREAD=1`) et une livraison du handler par tick
+    (`GCM_VBLANK_COALESCE=1` pour revenir à l'ancien comportement) ;
+  - **`VBLANK_THREAD` est actif par défaut.** Les échecs de `bench.ps1 -Menu` ne viennent pas de lui
+    (même échec avec `VBLANK_THREAD=0`) : c'est le pilote de test, qui reste bloqué sur l'écran titre
+    « Appuie sur la touche START ». Le lancement rapide (`autorun.txt`) fonctionne ;
+  - **`VBLANK_DELIVER`** (actif par défaut) : le thread vblank exécute lui-même les handlers à l'heure.
+    Sans lui, 35 à 40 % des frames légères duraient 37–40 ms au lieu de 33,3 ;
+  - frames lourdes **47,3 → 41,7 ms** ; vues légères au vrai cap de **29,97 FPS** (31,25 avant).
+- **Conséquence importante :** les gains précédents étaient masqués par cette quantification. Désormais,
+  **chaque ms gagnée sur une frame lourde compte**.
+- **Mesure fiable (2e session du 24 oct.) :** `PS3_FTRACE='L2:8:<chemin>'` avec `-Seconds 12`. La
+  fenêtre démarre 2 s après l'apparition du niveau, donc toujours sur la même scène. Puis
+  `work\ft_frames.py <trace>` : deux runs identiques donnent ~35,5 ms de frame moyenne et ~62 frames
+  ratées (> 34 ms) sur ~225. **Juger les changements sur ce chiffre**, pas sur le FPS du bench (±20 %).
+- **Gains de cette 2e session** (frames ratées dans la fenêtre de référence : **~62 → ~48** sur ~200) :
+  - **accès direct à la pile PPU** (`work\ppu_stackfast.py`, 903 k accès réécrits dans `work\recompiled`,
+    version précédente dans `work\recompiled_rc`) : travail du thread principal −5 à −9 % ;
+  - **chemin rapide de la FIFO RSX** (`GCM_FIFO_FAST`, actif par défaut) : le thread `frame_clock`
+    passait plus de la moitié de son temps à décoder la FIFO. Le flux est dominé par l'envoi d'un
+    programme de vertex à presque chaque draw (~4 M mots/s), désormais traité en bloc.
+- **3e session (nuit du 24 au 25 oct.)** — détails : section « Third session » de `NOTES.md` :
+  - **accès direct via r31** quand il sert de pointeur de cadre (`work\ppu_fpfast.py`) : les petites
+    fonctions -O0 du jeu adressent leur pile par r31 ;
+  - **ThinLTO** sur le code PPU relevé (`PAIN_PPU_LTO`, ON par défaut) : travail du thread principal
+    −25 %. Le build complet prend ~3–4 min ; un rebuild sans changement PPU ~10 s (cache `ltocache`) ;
+  - **cache disque des shaders D3D12** (`RSX_SHADER_CACHE`, dossier `work\shadercache`) : chaque PSO manqué
+    coûtait 30–40 ms (`D3DCompile`). Ce n'est plus payé qu'au premier lancement ;
+  - **3e voie pour le job 203** par défaut (`SPURS_EXTRA_SPUS=SecondSpurs:1` ; `=none` la désactive) ;
+  - placement des threads chauds sur des cœurs distincts (`PAIN_PLACE`, gain non mesurable) ;
+  - versions natives de la vérification de handle (`work\pain_natives.py`), sans gain mesurable : le coût
+    est dans les accès mémoire.
+- **⚠ Piège de mesure découvert :** si un appui CROSS du bench tombe à l'apparition du niveau, Jarvis est
+  lancé à la fronde et la mesure part en vol (sommets 22 M → 6–12 M par 20 frames, beaucoup plus léger).
+  **Vérifier les sommets dans les lignes PERF** : ~22 M = vue lourde debout (la vraie référence).
+  Avec le cache de shaders chaud, le niveau apparaît plus tôt et on tombe presque toujours dans la vue lourde.
+- **4e session (25 oct.)** — détails : section « Fourth session » de `NOTES.md` :
+  - boucles du noyau Edge 0x10440 (transformation + culling A) en **natif exact** (A/B : 214 k vérifications,
+    0 écart). Ces boucles sont 2× plus rapides, mais la frame ne bouge pas : la file 4 n'attend pas le job 203 ;
+  - **la file 4 attend les tâches Havok** (SPURS, MainSpurs). Le runtime créait un thread hôte à chaque
+    lancement de tâche → **pool de threads persistants** (`SPU_TASK_POOL`, actif par défaut). Frame lourde
+    **35,2 → 34,1 ms**, frames ratées ~165 → ~100 sur 234 ;
+  - mesurer la vue lourde avec `work\bench_heavy.ps1 -Name x -Runs 2` (ignore les runs partis en vol).
+- **Suite 4e session (25 oct., après-midi)** — détails en fin de `NOTES.md` :
+  - cache de LS des tâches (`SPU_TASK_LS_CACHE`) et chemin rapide du test de lancement : **34,0 ms**, 90–93
+    frames ratées ;
+  - **détecteur « POISON-DMA » désactivé par défaut** (`spu_dma.h`, `SPU_POISON_DMA=1` le réactive) : il
+    scannait chaque PUT SPU mot par mot, soit la moitié de `mfc_do_transfer` sur les voies du job 203. A/B sur
+    le même exe, machine au repos : **aucun gain de frame** (34,0 ms dans les deux cas ; le ~1 ms vu avant
+    venait de Le Comptoir qui tournait en parallèle). Gardé désactivé : moins de CPU sur les voies, sans effet ;
+  - verrou de sortie des tâches : SRW au lieu d'un spin `Sleep(0)` (neutre).
+- **État actuel :**
+  - **vue lourde (debout, ~22 M sommets) : ~29,3 FPS de moyenne (frame 34,1 ms)** ; restent ~0,8 ms pour 30.
+    Composition : travail principal ~22 ms, file 4 (tâches Havok, ~2,3 ms de calcul SPU chacune) ~6,1 ms,
+    usleep d'attente de lots MainSpurs ~4,3 ms ;
+  - (ancien relevé, avant la 4e session) frame ~35 ms = travail du thread principal
+    ~22 ms + file 4 ~7 ms (voies du job 203 à 100 % pendant ces attentes : c'est du débit) + usleep
+    d'attente de lots SPU ~4 ms. Le RSX suit (plus d'attente sur `ref`) ;
+  - vol et vues plus légères : 30 FPS, quasi aucune frame ratée ;
+  - le niveau apparaît vers 26–28 s au lieu de 33–35 s.
+- **Capture :** avec le chemin rapide de la FIFO, ~400 px d'écart avec `bench_fph1`, tous sur les
+  personnages animés (pose décalée, décor identique ; `work\pngdiffshow.py` fait la comparaison côte à
+  côte). C'est un effet de timing, pas de rendu. Nouvelle référence de capture : `bench_ff3`.
+- **Gains des sessions des 23–24 oct.** (détails dans les sections de `NOTES.md` datées du 23 oct.) :
+  - helpers SPU x86 ;
+  - flottants SPU rapides ;
+  - replay D3D asynchrone ;
+  - cache IO ;
+  - correctifs WWS : interruptions ~25 k/s → 2–7 k/s, sans gain de FPS ;
+  - **cache des registres PPU** : `ps3recomp/tools/ppu_regcache.py`, aussi disponible en option
+    `ppu_lifter.py --regcache`. Il est appliqué à `work\recompiled`, avec les originaux dans
+    `work\recompiled_orig`. Le code PPU du thread principal coûte ~20 % de moins par frame ;
+  - test d'écriture mémoire inline simplifié ;
+  - chemin lent flottant en `__vectorcall` ;
+  - `cflts` rapide ;
+  - moteur MFC mis en cache dans le contexte ;
+  - **noyaux natifs du job 203** (voir §5).
+- **Essais sans gain, ou pires, déjà écartés** (inutile de les refaire) :
+  - promotion des registres SPU en locaux (`u128` ou `__m128i`) : pire, à cause des débordements de
+    registres (~70 valeurs vivantes pour 16 XMM) ;
+  - accès LS direct à `ls_store` ;
+  - voies SPURS supplémentaires (`SPURS_EXTRA_SPUS`), re-testé avec la nouvelle mesure : toujours sans gain ;
+  - `SPURS_IDLE_MAX=0` ;
+  - `-O3` sur le code SPU ;
+  - une 3e voie pour le job 203.
+
+## 5. Le job 203 (géométrie) — état
+- Cartographie complète dans `work\JOB203_ANALYSIS.md` : c'est **Edge Geometry** de Sony, piloté par un
+  interpréteur de commandes propre à PAIN. Il tourne ~2800 fois par frame.
+- **Noyaux natifs** dans `port\spu_jobs2\j203_native.c`. Ils sont insérés dans le source traduit par
+  `work\j203_hooks.py`, qui régénère `port\spu_jobs2\jobmod_3b6e4ed16a69_e11b00\spu_recomp.c` à partir de
+  `work\jobs_orig\e11b00_directxfer.c` :
+  ```
+  python work/j203_hooks.py work/jobs_orig/e11b00_directxfer.c port/spu_jobs2/jobmod_3b6e4ed16a69_e11b00/spu_recomp.c 7D9C,4E4C 11300,BCC0
+  ```
+  - Boucles « avance rapide » : 0x7D9C et 0x4E4C.
+  - Noyaux complets : 0x11300 et 0xBCC0.
+  - Lecture des opérandes de l'interpréteur : 0x5758.
+  - `SPU_J203_NATIVE=0` les désactive.
+  - `SPU_J203_AB=<n>` compare un appel sur n avec les opérations SPU littérales sur des clones du contexte.
+  - Résultat : ~135 k vérifications, **0 différence**.
+- **Effet :**
+  - les threads du job passent de 61 % à 48 % d'occupation ;
+  - **le FPS reste inchangé** (comparaison activé/désactivé) : voir §6.
+- **Non fait :**
+  - 0xBD40 : le 4e flottant est complété depuis des registres périmés ;
+  - le noyau de culling 0x10440 (0x10660 + 0x10900, ~40 % du job restant) : il demande les flottants SPU
+    exacts ;
+  - le skinning ;
+  - le dépaquetage 0xC5C0.
+
+## 6. Prochaine étape recommandée
+Mesurer chaque changement avec la trace calée sur le niveau (§3/§4), sur 2 runs.
+
+Objectif restant : **~0,7 ms sur la frame de la vue lourde** (34,0 → 33,3 ms). Mesurer toujours sur machine
+au repos : une appli lourde en parallèle (Le Comptoir) fait monter la frame à ~40 ms et noie les A/B.
+
+Bilan de la frame lourde : ~16 ms sur 34 sont le thread principal qui ATTEND le SPU (spin `func_0092A480`
+~5 ms, polls usleep 0x1B8948/0x89A0B0/0x19F2EC ~4,7 ms, file 4 Havok ~6 ms). Le levier reste la vitesse
+du job 203 (voies à 70 % en moyenne, 100 % pendant les attentes) et des tâches Havok.
+
+0. **Priorité (4e session)** : le temps actif des tâches Havok (pool workers) est à ~37 % du runtime SPU :
+   `spu_wrch` + `spu_lockline_lock` (~9 %, verrou global des opérations atomiques, contention),
+   moteur DMA (`mfc_do_transfer`, `mfc_submit`, `mfc_channel_write`, ~10 %), `spu_indirect_branch_slow` +
+   `spu_lookup` (~4 % : le cache mémoïsé ne s'applique qu'aux jobs de policy module, pas aux tâches),
+   `spu_drain_call`. Le même surcoût touche les jobs MainSpurs (usleep ~4,3 ms). Pistes : étendre le cache
+   des branchements indirects aux tâches de taskset ; verrou des lignes réservées par bandes d'adresses ;
+   chemin rapide DMA. Le point 1 ci-dessous (noyau 0x10440) est **fait** (boucles A et transformation).
+
+1. **Noyau de culling 0x10440 natif** (le gros lot) : 0x10900 + 0x10660 = 43 % du code du job 203 et ~23 %
+   du temps actif de ses threads, qui sont le goulot pendant l'attente de la file 4. C'est l'assembleur SPU
+   d'Edge Geometry ordonnancé à la main (~930 instructions, 0x10440–0x112CC) : prévoir une session entière. Il faut les flottants
+   SPU exacts (`frest`/`fi`, fma, `cflts`) ; le banc A/B `SPU_J203_AB` existe. Analyse dans
+   `work\JOB203_ANALYSIS.md` §4.1. Les boucles sont pipelinées logiciellement : viser un hook du noyau
+   entier (entrée → retour) plutôt qu'une avance rapide de boucle.
+2. **Surcoût SPU runtime/dispatch (~23 %) et policy module (~13 %)** sur les threads du job 203.
+   ⚠ Avec ThinLTO, le profil attribue mal une partie des échantillons (fonctions mal nommées) : pour viser
+   précisément, profiler le build sans LTO `port\build_nolto` (déjà configuré ; `cmake --build
+   port/build_nolto`, puis `bench.ps1 -Prof -Exe D:\PainRecomp\port\build_nolto\PainRecomp.exe`). Mesuré
+   ainsi, le surcoût est plat : branchement indirect ~5 %, moteur DMA ~6 %, dispatch du PM ~10 %.
+3. **Travail propre du thread principal (~22 ms)** : la boucle `func_004F3C28` (appelée depuis la boucle de
+   frame via `func_0018FBE4`) fait ~345 000 vérifications de handle par frame ; le coût est dominé par les
+   accès mémoire.
+4. **Autres attentes, ~4 ms :** usleep @0x1B8948, @0x89A0B0 (liste de jobs) et @0x19F2EC (lot MainSpurs).
+5. **Pilote de menu de `bench.ps1 -Menu`** : à réparer, par exemple en vérifiant l'écran par capture
+   (`work\shot.ps1`), pour pouvoir valider à nouveau le chemin titre → menu → niveau.
+6. **Plantages à surveiller :**
+   - plantage rare après le cache des registres PPU, vu 1 fois sur ~26 boots :
+     « [ppu] FATAL: stuck calling 0xEE2CE046 », thread 2, pendant le chargement. S'il revient, faire un A/B
+     avec `work\recompiled_rc` (sans accès pile direct), puis `work\recompiled_orig` ;
+   - blocage occasionnel sur l'écran de chargement, environ 2 fois sur 15.
+
+## 7. Fichiers modifiés (hors patch ps3recomp)
+- **`port\`** :
+  - `main.cpp` : valeurs par défaut PAIN (`GCM_*`, `RSX_ASYNC_REPLAY=1`, flottants SPU rapides), thread
+    `vblank_clock` (`VBLANK_THREAD`, `VBLANK_DELIVER`), `pain_ref_wait`, `pain_thread_place`, option
+    `GCM_FLIP_IMMEDIATE`, défaut `SPURS_EXTRA_SPUS=SecondSpurs:1` ;
+  - `pain_prof.cpp` : déroulage de pile après la reprise du thread (le profileur se bloquait) ;
+  - `CMakeLists.txt` : options SPU, ajout de `spu_jobs2\j203_native.c`, option `PAIN_PPU_LTO` (ThinLTO) ;
+  - `spu_jobs2\*` : jobs traduits avec transferts directs, originaux dans `work\jobs_orig\` ;
+  - `spu_pm\spu_recomp.c` : transferts directs, original dans `work\jobs_orig\spu_pm.c`.
+- **`work\recompiled\`** : code PPU avec cache de registres et accès pile direct (r1 et r31 pointeur de
+  cadre) ; `ppu_recomp.h` modifié (test d'écriture inline, `vm_stk_*`) ; boucle `ref` de
+  `ppu_recomp_002.cpp` → `pain_ref_wait` ; versions natives de `work\pain_natives.py`. Pour régénérer à
+  partir de `work\recompiled_rc` : `ppu_stackfast.py`, puis `ppu_fpfast.py`, puis `pain_natives.py`.
+- **Outils dans `work\`** :
+  - `bench.ps1` ;
+  - `ft_*.py` ;
+  - `prof_*.py` ;
+  - `spu_*.py` ;
+  - `j203_hooks.py` ;
+  - `tests\test_spu_ff.c` (bit-exactitude des flottants SPU, `cflts` compris).
+- **Mémoire de session** : `C:\Users\delab\.claude\projects\D--PainRecomp\memory\` (plafonds de quota).

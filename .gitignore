@@ -1,0 +1,35 @@
+# Whitelist: only the port's own sources, scripts, patch and notes.
+# Never: game data (game/), toolchains (tools/), downloads, builds, traces, bench output,
+# the ps3recomp checkout (kept as patches/ps3recomp-pain.patch on top of upstream).
+/*
+!/.gitignore
+!/README.md
+!/HANDOFF.md
+!/NOTES.md
+!/PlayPain.cmd
+!/patches/
+!/port/
+!/work/
+
+/port/build*/
+
+/work/*
+!/work/*.py
+!/work/*.ps1
+!/work/*.md
+!/work/*.hlsl
+!/work/*.dis
+!/work/*.c
+!/work/autorun_tutorial.txt
+!/work/jobs_orig/
+!/work/tests/
+
+__pycache__/
+*.pyc
+
+# binaries: build products, and SPU images extracted from the game
+*.exe
+*.elf
+*.bin
+*.self
+*.sprx

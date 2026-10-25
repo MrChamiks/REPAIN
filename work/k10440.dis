@@ -1,0 +1,932 @@
+10440  ila          $r11, 0x10203
+10444  lqd          $r12, 0x0($r4)
+10448  il           $r30, 0
+1044C  lqd          $r13, 0x0($r5)
+10450  ilh          $r14, 0x404
+10454  fsmbi        $r15, 0x3F80
+10458  ilh          $r16, 0xBE80
+1045C  lqr          $r24, 0xA520
+10460  ilhu         $r25, 0x3F80
+10464  lqd          $r17, 0x0($r6)
+10468  a            $r23, $r14, $r11
+1046C  lqd          $r18, 0x10($r6)
+10470  cgti         $r19, $r6, 0
+10474  lqd          $r20, 0x20($r6)
+10478  a            $r48, $r14, $r23
+1047C  biz          $r12, $r0
+10480  ilhu         $r21, 0x3EA0
+10484  shufb        $r13, $r13, $r13, $r30
+10488  ilhu         $r22, 0x3F00
+1048C  gbb          $r15, $r15, $r0
+10490  a            $r26, $r48, $r14
+10494  lqd          $r6, 0x30($r6)
+10498  ilhu         $r27, 0x3C80
+1049C  fsmb         $r19, $r19
+104A0  or           $r14, $r14, $r13
+104A4  lqd          $r28, 0x50($r5)
+104A8  clgtbi       $r13, $r13, 0
+104AC  fsmbi        $r29, 0xF0F
+104B0  ceqbi        $r31, $r14, 5
+104B4  lqd          $r32, 0x10($r5)
+104B8  and          $r13, $r13, $r16
+104BC  rotqbyi      $r14, $r15, 2
+104C0  selb         $r16, $r22, $r21, $r31
+104C4  rotqbyi      $r21, $r15, 14
+104C8  ilh          $r22, 0x808
+104CC  rotqbyi      $r33, $r15, 10
+104D0  fa           $r13, $r16, $r13
+104D4  rotqbyi      $r15, $r15, 6
+104D8  selb         $r14, $r14, $r17, $r19
+104DC  lqd          $r16, 0x20($r5)
+104E0  selb         $r17, $r21, $r18, $r19
+104E4  lqd          $r18, 0x30($r5)
+104E8  selb         $r20, $r33, $r20, $r19
+104EC  lqd          $r21, 0x40($r5)
+104F0  selb         $r19, $r15, $r6, $r19
+104F4  lnop
+104F8  rotqbyi      $r15, $r12, 4
+104FC  shufb        $r6, $r32, $r32, $r11
+10500  shufb        $r33, $r16, $r16, $r11
+10504  shufb        $r34, $r18, $r18, $r11
+10508  and          $r13, $r29, $r13
+1050C  shufb        $r29, $r21, $r21, $r11
+10510  fm           $r35, $r14, $r6
+10514  lqr          $r6, 0xA380
+10518  fa           $r28, $r13, $r28
+1051C  shufb        $r36, $r32, $r32, $r23
+10520  fm           $r33, $r33, $r14
+10524  shufb        $r37, $r16, $r16, $r23
+10528  fm           $r34, $r34, $r14
+1052C  shufb        $r38, $r18, $r18, $r23
+10530  fm           $r29, $r29, $r14
+10534  shufb        $r39, $r21, $r21, $r23
+10538  fsmbi        $r13, 0xFF
+1053C  rotqbyi      $r14, $r6, 8
+10540  fma          $r35, $r36, $r17, $r35
+10544  shufb        $r36, $r32, $r32, $r48
+10548  fma          $r33, $r17, $r37, $r33
+1054C  shufb        $r37, $r16, $r16, $r48
+10550  fma          $r34, $r38, $r17, $r34
+10554  shufb        $r38, $r18, $r18, $r48
+10558  fma          $r17, $r39, $r17, $r29
+1055C  shufb        $r29, $r21, $r21, $r48
+10560  ai           $r39, $r15, 3
+10564  lqr          $r40, 0xA580
+10568  a            $r15, $r22, $r6
+1056C  lqr          $r57, 0xA2F0
+10570  fma          $r35, $r36, $r20, $r35
+10574  shufb        $r32, $r32, $r32, $r26
+10578  fma          $r33, $r37, $r20, $r33
+1057C  shufb        $r36, $r16, $r16, $r26
+10580  fma          $r34, $r20, $r38, $r34
+10584  shufb        $r37, $r18, $r18, $r26
+10588  fma          $r20, $r29, $r20, $r17
+1058C  shufb        $r21, $r21, $r21, $r26
+10590  andi         $r16, $r39, -4
+10594  lnop
+10598  a            $r17, $r22, $r14
+1059C  rotqbyi      $r18, $r57, 8
+105A0  fma          $r22, $r32, $r19, $r35
+105A4  shufb        $r29, $r28, $r28, $r11
+105A8  fma          $r32, $r36, $r19, $r33
+105AC  shufb        $r33, $r28, $r28, $r48
+105B0  fma          $r34, $r37, $r19, $r34
+105B4  shufb        $r35, $r28, $r28, $r23
+105B8  fma          $r20, $r21, $r19, $r20
+105BC  shufb        $r28, $r28, $r28, $r26
+105C0  lnop
+105C4  lnop
+105C8  fm           $r19, $r22, $r29
+105CC  hbrr         0x42DC, 0x4220
+105D0  fm           $r21, $r33, $r32
+105D4  shli         $r22, $r16, 4
+105D8  nop
+105DC  nop
+105E0  nop
+105E4  lnop
+105E8  fma          $r32, $r35, $r20, $r19
+105EC  fma          $r21, $r28, $r20, $r21
+105F0  nop
+105F4  shufb        $r36, $r22, $r22, $r11
+105F8  a            $r19, $r22, $r8
+105FC  shufb        $r37, $r20, $r20, $r11
+10600  a            $r38, $r22, $r10
+10604  shufb        $r39, $r20, $r20, $r23
+10608  sfi          $r41, $r22, 0
+1060C  shufb        $r42, $r20, $r20, $r48
+10610  ai           $r43, $r38, 16
+10614  shufb        $r44, $r20, $r20, $r26
+10618  ai           $r45, $r38, 32
+1061C  shufb        $r46, $r21, $r21, $r11
+10620  ai           $r47, $r38, 48
+10624  shufb        $r49, $r21, $r21, $r23
+10628  ai           $r10, $r19, 16
+1062C  shufb        $r50, $r21, $r21, $r48
+10630  ai           $r20, $r19, 32
+10634  shufb        $r51, $r21, $r21, $r26
+10638  ai           $r21, $r19, 48
+1063C  shufb        $r52, $r32, $r32, $r11
+10640  ilhu         $r22, 0x8000
+10644  shufb        $r53, $r32, $r32, $r23
+10648  shufb        $r56, $r32, $r32, $r48
+1064C  shufb        $r32, $r32, $r32, $r26
+10650  shufb        $r2, $r34, $r34, $r11
+10654  shufb        $r58, $r34, $r34, $r23
+10658  shufb        $r59, $r34, $r34, $r48
+1065C  shufb        $r26, $r34, $r34, $r26
+10660  fma          $r74, $r39, $r23, $r28
+10664  frest        $r28, $r72, $r0
+10668  fms          $r75, $r68, $r64, $r27
+1066C  shufb        $r76, $r70, $r71, $r14
+10670  fms          $r68, $r65, $r68, $r27
+10674  shufb        $r77, $r70, $r71, $r17
+10678  fma          $r65, $r73, $r50, $r67
+1067C  shufb        $r78, $r61, $r62, $r14
+10680  fma          $r64, $r73, $r56, $r66
+10684  shufb        $r73, $r54, $r55, $r57
+10688  fi           $r79, $r63, $r28
+1068C  shufb        $r28, $r34, $r60, $r6
+10690  or           $r66, $r63, $r22
+10694  shufb        $r55, $r61, $r62, $r40
+10698  fcgt         $r71, $r69, $r72
+1069C  shufb        $r54, $r34, $r60, $r40
+106A0  fcgt         $r70, $r66, $r69
+106A4  shufb        $r34, $r75, $r68, $r15
+106A8  fma          $r61, $r58, $r23, $r35
+106AC  shufb        $r35, $r75, $r68, $r6
+106B0  fma          $r67, $r49, $r23, $r33
+106B4  shufb        $r33, $r28, $r78, $r57
+106B8  fma          $r66, $r53, $r23, $r29
+106BC  shufb        $r23, $r78, $r28, $r18
+106C0  selb         $r29, $r34, $r77, $r13
+106C4  lqx          $r60, $r41, $r43
+106C8  fnms         $r62, $r79, $r63, $r25
+106CC  shufb        $r68, $r76, $r35, $r18
+106D0  selb         $r35, $r35, $r76, $r13
+106D4  shufb        $r34, $r77, $r34, $r18
+106D8  fma          $r28, $r37, $r33, $r44
+106DC  stqx         $r29, $r36, $r20
+106E0  fma          $r63, $r42, $r73, $r74
+106E4  stqx         $r35, $r36, $r19
+106E8  fma          $r35, $r33, $r2, $r26
+106EC  stqx         $r68, $r36, $r10
+106F0  fma          $r29, $r52, $r33, $r32
+106F4  stqx         $r34, $r36, $r21
+106F8  fma          $r68, $r79, $r62, $r79
+106FC  shufb        $r36, $r36, $r41, $r24
+10700  fma          $r33, $r46, $r33, $r51
+10704  lqx          $r62, $r41, $r47
+10708  fma          $r69, $r73, $r59, $r61
+1070C  lqx          $r61, $r41, $r45
+10710  andc         $r72, $r63, $r22
+10714  lqx          $r34, $r41, $r38
+10718  ai           $r41, $r41, 64
+1071C  brnz         $r36, 0x4220
+10720  ila          $r25, 0x108F8
+10724  fsmbi        $r36, 0xBF80
+10728  ila          $r26, 0x10B48
+1072C  lqd          $r28, 0x0($r5)
+10730  ilhu         $r5, 0x3D00
+10734  lqr          $r29, 0xA0F0
+10738  il           $r24, 0
+1073C  lqd          $r32, 0x0($r7)
+10740  selb         $r58, $r25, $r26, $r31
+10744  fsmbi        $r25, 0xBBBB
+10748  cgti         $r31, $r7, 0
+1074C  lqr          $r7, 0xA3A0
+10750  shli         $r33, $r12, 3
+10754  hbr          0x44B4, $r58
+10758  ilhu         $r26, 0x3400
+1075C  shufb        $r49, $r28, $r28, $r30
+10760  sfi          $r34, $r12, 4
+10764  shlqbyi      $r35, $r28, 1
+10768  il           $r27, 1
+1076C  shufb        $r29, $r28, $r28, $r29
+10770  and          $r31, $r32, $r31
+10774  lqd          $r38, 0x0($r3)
+10778  ai           $r32, $r33, 31
+1077C  lqr          $r28, 0xA070
+10780  cgtbi        $r33, $r35, 0
+10784  shufb        $r31, $r31, $r31, $r30
+10788  csflt        $r41, $r29, 155
+1078C  lqr          $r29, 0xA650
+10790  andi         $r42, $r32, -32
+10794  shufb        $r37, $r33, $r33, $r30
+10798  ila          $r30, 0x16180
+1079C  lqd          $r46, 0x0($r3)
+107A0  cgtbi        $r33, $r31, 0
+107A4  lqr          $r31, 0xA060
+107A8  andi         $r35, $r34, 3
+107AC  rotqbyi      $r32, $r28, 2
+107B0  andi         $r33, $r33, 16
+107B4  rotqbyi      $r34, $r24, 0
+107B8  shl          $r40, $r27, $r35
+107BC  fsmbi        $r56, 0xFFFF
+107C0  ila          $r47, 0x10F18
+107C4  shlqbyi      $r43, $r41, 4
+107C8  ilhu         $r35, 0x2880
+107CC  gbb          $r36, $r36, $r0
+107D0  and          $r37, $r37, $r22
+107D4  rotqbyi      $r38, $r38, 8
+107D8  sfi          $r44, $r42, 0
+107DC  fsmbi        $r39, 0xFFFF
+107E0  ai           $r45, $r40, -1
+107E4  lqr          $r40, 0xA2A0
+107E8  fs           $r50, $r43, $r41
+107EC  shufb        $r41, $r44, $r44, $r11
+107F0  a            $r42, $r42, $r3
+107F4  fsm          $r43, $r45
+107F8  cgti         $r51, $r9, 0
+107FC  rotqbyi      $r44, $r38, 0
+10800  ai           $r45, $r42, 16
+10804  rotqbyi      $r59, $r46, 8
+10808  selb         $r46, $r0, $r47, $r51
+1080C  il           $r47, 7
+10810  clgtbi       $r2, $r49, 0
+10814  shufb        $r48, $r50, $r50, $r48
+10818  ilhu         $r49, 0xBF80
+1081C  shufb        $r50, $r50, $r50, $r11
+10820  ilhu         $r51, 0xBF80
+10824  rotqbyi      $r52, $r59, 0
+10828  ilhu         $r53, 0xBF80
+1082C  sfi          $r60, $r2, -2
+10830  il           $r61, -320
+10834  lnop
+10838  ori          $r2, $r1, 0
+1083C  lnop
+10840  a            $r1, $r61, $r1
+10844  lnop
+10848  nop
+1084C  lnop
+10850  nop
+10854  stqd         $r2, 0x0($r1)
+10858  nop
+1085C  stqd         $r0, 0x150($r1)
+10860  nop
+10864  stqd         $r80, 0x20($r1)
+10868  nop
+1086C  stqd         $r81, 0x30($r1)
+10870  nop
+10874  stqd         $r82, 0x40($r1)
+10878  nop
+1087C  stqd         $r83, 0x50($r1)
+10880  nop
+10884  stqd         $r84, 0x60($r1)
+10888  nop
+1088C  stqd         $r85, 0x70($r1)
+10890  nop
+10894  stqd         $r86, 0x80($r1)
+10898  nop
+1089C  stqd         $r87, 0x90($r1)
+108A0  nop
+108A4  stqd         $r88, 0xA0($r1)
+108A8  nop
+108AC  stqd         $r89, 0xB0($r1)
+108B0  nop
+108B4  stqd         $r90, 0xC0($r1)
+108B8  nop
+108BC  stqd         $r91, 0xD0($r1)
+108C0  nop
+108C4  stqd         $r92, 0xE0($r1)
+108C8  nop
+108CC  stqd         $r93, 0xF0($r1)
+108D0  nop
+108D4  stqd         $r94, 0x100($r1)
+108D8  nop
+108DC  stqd         $r95, 0x110($r1)
+108E0  nop
+108E4  stqd         $r96, 0x120($r1)
+108E8  nop
+108EC  stqd         $r97, 0x130($r1)
+108F0  ori          $r80, $r41, 0
+108F4  bi           $r58
+108F8  nop
+108FC  hbrr         0x46FC, 0x44C0
+10900  fnms         $r47, $r90, $r93, $r94
+10904  rotqby       $r90, $r29, $r24
+10908  ceqi         $r63, $r80, 0
+1090C  rotqbyi      $r64, $r44, 8
+10910  selb         $r87, $r49, $r53, $r87
+10914  rotqbyi      $r65, $r34, 0
+10918  selb         $r36, $r81, $r23, $r36
+1091C  rotqbyi      $r34, $r59, 0
+10920  fcgt         $r80, $r51, $r30
+10924  shufb        $r66, $r52, $r44, $r90
+10928  ori          $r44, $r38, 0
+1092C  lqx          $r59, $r41, $r45
+10930  fma          $r47, $r92, $r91, $r47
+10934  lqx          $r38, $r41, $r42
+10938  fcgt         $r52, $r82, $r31
+1093C  shufb        $r90, $r58, $r61, $r32
+10940  selb         $r67, $r51, $r30, $r80
+10944  shufb        $r30, $r56, $r39, $r32
+10948  selb         $r31, $r82, $r31, $r52
+1094C  rotqbyi      $r80, $r41, 0
+10950  ai           $r41, $r41, 32
+10954  shufb        $r39, $r88, $r89, $r28
+10958  fcgt         $r52, $r51, $r87
+1095C  shlqbii      $r89, $r59, 4
+10960  xor          $r88, $r47, $r37
+10964  shufb        $r93, $r90, $r62, $r40
+10968  shlhi        $r91, $r38, 4
+1096C  rotqbyi      $r68, $r65, 8
+10970  ceq          $r47, $r94, $r47
+10974  shlqby       $r88, $r88, $r33
+10978  rotmi        $r90, $r89, -16
+1097C  lqx          $r94, $r89, $r8
+10980  orc          $r47, $r47, $r95
+10984  rotqbyi      $r95, $r89, 8
+10988  rotmi        $r92, $r91, -16
+1098C  rotqbyi      $r69, $r91, 8
+10990  selb         $r58, $r83, $r84, $r13
+10994  lqx          $r83, $r91, $r8
+10998  selb         $r61, $r54, $r55, $r13
+1099C  lqx          $r70, $r90, $r8
+109A0  fcgt         $r84, $r82, $r36
+109A4  rotqmbyi     $r54, $r95, -2
+109A8  selb         $r62, $r85, $r86, $r13
+109AC  shufb        $r30, $r30, $r39, $r7
+109B0  selb         $r39, $r87, $r51, $r52
+109B4  shufb        $r47, $r47, $r88, $r32
+109B8  selb         $r36, $r36, $r82, $r84
+109BC  rotqmbyi     $r52, $r69, -2
+109C0  ceqi         $r84, $r93, -1
+109C4  lqx          $r85, $r69, $r8
+109C8  fa           $r56, $r39, $r5
+109CC  lqx          $r86, $r95, $r8
+109D0  fa           $r39, $r36, $r5
+109D4  shufb        $r36, $r84, $r2, $r28
+109D8  fcgt         $r88, $r67, $r50
+109DC  lqx          $r87, $r92, $r8
+109E0  fs           $r90, $r49, $r53
+109E4  lqx          $r49, $r52, $r8
+109E8  fs           $r92, $r51, $r53
+109EC  rotqbyi      $r51, $r91, 2
+109F0  fs           $r91, $r81, $r23
+109F4  shufb        $r36, $r47, $r36, $r7
+109F8  ai           $r47, $r93, -1
+109FC  rotqbyi      $r52, $r69, 2
+10A00  fs           $r93, $r82, $r23
+10A04  lqx          $r23, $r54, $r8
+10A08  clgti        $r47, $r47, -3
+10A0C  rotqbyi      $r53, $r89, 2
+10A10  andc         $r81, $r90, $r22
+10A14  rotqbyi      $r82, $r95, 2
+10A18  or           $r47, $r47, $r25
+10A1C  lqx          $r51, $r51, $r8
+10A20  andc         $r84, $r92, $r22
+10A24  lqx          $r52, $r52, $r8
+10A28  and          $r36, $r47, $r36
+10A2C  lqx          $r47, $r53, $r8
+10A30  andc         $r53, $r91, $r22
+10A34  lqx          $r82, $r82, $r8
+10A38  or           $r30, $r36, $r30
+10A3C  shufb        $r95, $r83, $r85, $r6
+10A40  andc         $r36, $r93, $r22
+10A44  shufb        $r55, $r94, $r86, $r17
+10A48  andbi        $r30, $r30, 128
+10A4C  shufb        $r54, $r83, $r85, $r15
+10A50  fa           $r2, $r84, $r81
+10A54  shufb        $r94, $r94, $r86, $r14
+10A58  ceqi         $r30, $r30, 0
+10A5C  shufb        $r69, $r87, $r49, $r6
+10A60  and          $r81, $r63, $r43
+10A64  shufb        $r84, $r70, $r23, $r17
+10A68  fa           $r71, $r36, $r53
+10A6C  shufb        $r83, $r87, $r49, $r15
+10A70  andc         $r30, $r30, $r81
+10A74  shufb        $r81, $r94, $r95, $r18
+10A78  and          $r87, $r97, $r96
+10A7C  shufb        $r23, $r70, $r23, $r14
+10A80  andi         $r36, $r30, 8
+10A84  shufb        $r96, $r51, $r52, $r6
+10A88  fcgt         $r89, $r31, $r48
+10A8C  shufb        $r85, $r51, $r52, $r15
+10A90  a            $r30, $r36, $r24
+10A94  rotqbyi      $r49, $r36, 4
+10A98  cflts        $r52, $r31, 172
+10A9C  rotqbyi      $r51, $r36, 8
+10AA0  cflts        $r97, $r56, 172
+10AA4  shufb        $r70, $r47, $r82, $r14
+10AA8  cflts        $r72, $r39, 172
+10AAC  rotqby       $r73, $r29, $r30
+10AB0  a            $r31, $r49, $r30
+10AB4  rotqbyi      $r36, $r36, 12
+10AB8  cflts        $r67, $r67, 172
+10ABC  shufb        $r86, $r47, $r82, $r17
+10AC0  a            $r47, $r51, $r31
+10AC4  shufb        $r49, $r95, $r94, $r57
+10AC8  selb         $r53, $r69, $r23, $r13
+10ACC  shufb        $r64, $r66, $r64, $r73
+10AD0  selb         $r51, $r96, $r70, $r13
+10AD4  rotqby       $r94, $r29, $r31
+10AD8  fa           $r71, $r71, $r2
+10ADC  shufb        $r23, $r23, $r69, $r18
+10AE0  and          $r95, $r97, $r60
+10AE4  shufb        $r82, $r70, $r96, $r18
+10AE8  and          $r96, $r72, $r60
+10AEC  rotqby       $r69, $r29, $r47
+10AF0  sf           $r95, $r95, $r67
+10AF4  shufb        $r65, $r64, $r65, $r94
+10AF8  sf           $r52, $r96, $r52
+10AFC  shufb        $r97, $r55, $r54, $r18
+10B00  and          $r2, $r87, $r0
+10B04  shufb        $r96, $r84, $r83, $r18
+10B08  and          $r95, $r95, $r52
+10B0C  shufb        $r0, $r86, $r85, $r18
+10B10  fma          $r94, $r71, $r26, $r35
+10B14  shufb        $r52, $r65, $r68, $r69
+10B18  fcgt         $r87, $r53, $r49
+10B1C  stqx         $r66, $r24, $r3
+10B20  a            $r24, $r47, $r36
+10B24  stqx         $r64, $r30, $r3
+10B28  fcgt         $r36, $r23, $r81
+10B2C  stqx         $r65, $r31, $r3
+10B30  selb         $r30, $r53, $r49, $r87
+10B34  stqx         $r52, $r47, $r3
+10B38  selb         $r31, $r23, $r81, $r36
+10B3C  brz          $r63, 0x44C0
+10B40  nop
+10B44  br           0x49E0
+10B48  nop
+10B4C  hbrr         0x49DC, 0x4710
+10B50  nop
+10B54  lnop
+10B58  nop
+10B5C  lnop
+10B60  nop
+10B64  lnop
+10B68  nop
+10B6C  lnop
+10B70  nop
+10B74  lnop
+10B78  nop
+10B7C  lnop
+10B80  andc         $r94, $r86, $r22
+10B84  rotqbyi      $r91, $r44, 8
+10B88  andc         $r95, $r84, $r22
+10B8C  shufb        $r92, $r92, $r44, $r93
+10B90  fa           $r2, $r58, $r97
+10B94  shufb        $r88, $r88, $r89, $r32
+10B98  fa           $r58, $r95, $r94
+10B9C  lqx          $r93, $r41, $r45
+10BA0  ori          $r44, $r38, 0
+10BA4  lqx          $r38, $r41, $r42
+10BA8  selb         $r89, $r54, $r55, $r13
+10BAC  shufb        $r94, $r55, $r54, $r18
+10BB0  ceqi         $r95, $r80, 0
+10BB4  shufb        $r54, $r88, $r90, $r40
+10BB8  selb         $r90, $r62, $r63, $r13
+10BBC  rotqbyi      $r96, $r52, 8
+10BC0  and          $r97, $r95, $r43
+10BC4  shufb        $r55, $r56, $r39, $r32
+10BC8  fa           $r39, $r58, $r2
+10BCC  stqx         $r92, $r24, $r3
+10BD0  shlhi        $r71, $r38, 4
+10BD4  shlqbii      $r56, $r93, 4
+10BD8  selb         $r88, $r59, $r60, $r13
+10BDC  shufb        $r57, $r57, $r0, $r28
+10BE0  ceqi         $r0, $r54, -1
+10BE4  rotqbyi      $r80, $r41, 0
+10BE8  fcgt         $r65, $r82, $r64
+10BEC  shufb        $r2, $r60, $r59, $r18
+10BF0  rotmi        $r58, $r56, -16
+10BF4  rotqbyi      $r59, $r56, 8
+10BF8  fma          $r60, $r39, $r26, $r35
+10BFC  rotqbyi      $r73, $r71, 8
+10C00  rotmi        $r61, $r71, -16
+10C04  shufb        $r62, $r63, $r62, $r18
+10C08  fcgt         $r72, $r51, $r70
+10C0C  lqx          $r63, $r71, $r8
+10C10  selb         $r39, $r64, $r82, $r65
+10C14  lqx          $r64, $r56, $r8
+10C18  fcgt         $r69, $r82, $r68
+10C1C  lqx          $r65, $r59, $r8
+10C20  fa           $r39, $r39, $r5
+10C24  lqx          $r66, $r73, $r8
+10C28  fnms         $r86, $r86, $r67, $r60
+10C2C  rotqmbyi     $r67, $r73, -2
+10C30  selb         $r68, $r82, $r68, $r69
+10C34  rotqmbyi     $r69, $r59, -2
+10C38  selb         $r70, $r51, $r70, $r72
+10C3C  rotqbyi      $r71, $r71, 2
+10C40  cflts        $r72, $r68, 170
+10C44  rotqbyi      $r73, $r73, 2
+10C48  ai           $r74, $r54, -1
+10C4C  rotqbyi      $r54, $r56, 2
+10C50  cflts        $r56, $r39, 170
+10C54  rotqbyi      $r59, $r59, 2
+10C58  fma          $r85, $r85, $r84, $r86
+10C5C  lqx          $r61, $r61, $r8
+10C60  clgti        $r84, $r74, -3
+10C64  lqx          $r67, $r67, $r8
+10C68  fs           $r86, $r82, $r23
+10C6C  lqx          $r82, $r58, $r8
+10C70  or           $r58, $r84, $r25
+10C74  lqx          $r69, $r69, $r8
+10C78  fs           $r84, $r81, $r23
+10C7C  lqx          $r71, $r71, $r8
+10C80  cflts        $r23, $r70, 170
+10C84  lqx          $r73, $r73, $r8
+10C88  xor          $r75, $r85, $r37
+10C8C  lqx          $r81, $r54, $r8
+10C90  ceq          $r85, $r85, $r60
+10C94  lqx          $r74, $r59, $r8
+10C98  sf           $r56, $r72, $r56
+10C9C  shlqby       $r59, $r75, $r33
+10CA0  ori          $r75, $r85, 0
+10CA4  shufb        $r57, $r55, $r57, $r7
+10CA8  andi         $r85, $r72, 7
+10CAC  shufb        $r55, $r64, $r65, $r17
+10CB0  clgti        $r60, $r56, 7
+10CB4  shufb        $r54, $r63, $r66, $r15
+10CB8  fcgt         $r72, $r51, $r36
+10CBC  shufb        $r59, $r83, $r59, $r32
+10CC0  selb         $r56, $r56, $r47, $r60
+10CC4  shlqbii      $r85, $r85, 3
+10CC8  selb         $r36, $r36, $r51, $r72
+10CCC  shufb        $r83, $r64, $r65, $r14
+10CD0  andi         $r60, $r23, 7
+10CD4  shlqbii      $r64, $r56, 6
+10CD8  fa           $r56, $r36, $r5
+10CDC  shufb        $r0, $r59, $r0, $r7
+10CE0  a            $r59, $r85, $r60
+10CE4  shufb        $r36, $r61, $r67, $r6
+10CE8  fs           $r85, $r51, $r53
+10CEC  shufb        $r60, $r82, $r69, $r17
+10CF0  a            $r64, $r59, $r64
+10CF4  shufb        $r59, $r61, $r67, $r15
+10CF8  and          $r0, $r58, $r0
+10CFC  shufb        $r51, $r82, $r69, $r14
+10D00  fs           $r67, $r49, $r53
+10D04  shlqbyi      $r49, $r64, 4
+10D08  or           $r53, $r57, $r0
+10D0C  shlqbyi      $r0, $r64, 8
+10D10  cflts        $r65, $r56, 170
+10D14  shlqbyi      $r69, $r64, 12
+10D18  or           $r53, $r87, $r53
+10D1C  lqx          $r87, $r64, $r30
+10D20  andc         $r58, $r85, $r22
+10D24  lqx          $r72, $r49, $r30
+10D28  or           $r53, $r75, $r53
+10D2C  lqx          $r75, $r0, $r30
+10D30  ai           $r41, $r41, 32
+10D34  lqx          $r76, $r69, $r30
+10D38  andbi        $r53, $r53, 128
+10D3C  shufb        $r82, $r71, $r73, $r6
+10D40  fcgt         $r57, $r70, $r50
+10D44  shufb        $r61, $r81, $r74, $r14
+10D48  ceqi         $r53, $r53, 0
+10D4C  rotqby       $r87, $r87, $r64
+10D50  sf           $r64, $r23, $r65
+10D54  rotqby       $r23, $r72, $r49
+10D58  andc         $r49, $r53, $r97
+10D5C  rotqby       $r70, $r75, $r0
+10D60  nop
+10D64  shufb        $r65, $r63, $r66, $r6
+10D68  andi         $r49, $r49, 8
+10D6C  rotqby       $r69, $r76, $r69
+10D70  fcgt         $r0, $r68, $r48
+10D74  shufb        $r87, $r87, $r23, $r31
+10D78  a            $r68, $r49, $r24
+10D7C  rotqbyi      $r23, $r49, 4
+10D80  nop
+10D84  rotqbyi      $r24, $r49, 8
+10D88  andc         $r97, $r67, $r22
+10D8C  rotqby       $r72, $r29, $r68
+10D90  selb         $r53, $r36, $r51, $r13
+10D94  rotqbyi      $r75, $r49, 12
+10D98  a            $r66, $r68, $r23
+10D9C  shufb        $r63, $r81, $r74, $r17
+10DA0  selb         $r49, $r65, $r83, $r13
+10DA4  shufb        $r81, $r70, $r69, $r31
+10DA8  a            $r69, $r66, $r24
+10DAC  shufb        $r91, $r92, $r91, $r72
+10DB0  fcgt         $r70, $r53, $r49
+10DB4  rotqby       $r92, $r29, $r66
+10DB8  a            $r24, $r75, $r69
+10DBC  shufb        $r23, $r51, $r36, $r18
+10DC0  nop
+10DC4  shufb        $r72, $r81, $r87, $r29
+10DC8  and          $r51, $r94, $r2
+10DCC  rotqby       $r94, $r29, $r69
+10DD0  selb         $r36, $r49, $r53, $r70
+10DD4  shufb        $r2, $r91, $r52, $r92
+10DD8  and          $r87, $r62, $r51
+10DDC  stqx         $r91, $r68, $r3
+10DE0  selb         $r51, $r82, $r61, $r13
+10DE4  shufb        $r81, $r83, $r65, $r18
+10DE8  cgt          $r83, $r72, $r64
+10DEC  shufb        $r62, $r71, $r73, $r15
+10DF0  ori          $r52, $r34, 0
+10DF4  shufb        $r92, $r2, $r96, $r94
+10DF8  selb         $r70, $r53, $r49, $r70
+10DFC  stqx         $r2, $r66, $r3
+10E00  fcgt         $r91, $r23, $r81
+10E04  shufb        $r82, $r61, $r82, $r18
+10E08  ori          $r34, $r93, 0
+10E0C  rotqby       $r93, $r29, $r24
+10E10  selb         $r68, $r23, $r81, $r91
+10E14  stqx         $r92, $r69, $r3
+10E18  selb         $r64, $r81, $r23, $r91
+10E1C  brz          $r95, 0x4710
+10E20  nop
+10E24  lqd          $r0, 0x150($r1)
+10E28  nop
+10E2C  lqd          $r80, 0x20($r1)
+10E30  nop
+10E34  lqd          $r81, 0x30($r1)
+10E38  nop
+10E3C  lqd          $r82, 0x40($r1)
+10E40  nop
+10E44  lqd          $r83, 0x50($r1)
+10E48  nop
+10E4C  lqd          $r84, 0x60($r1)
+10E50  nop
+10E54  lqd          $r85, 0x70($r1)
+10E58  nop
+10E5C  lqd          $r86, 0x80($r1)
+10E60  nop
+10E64  lqd          $r87, 0x90($r1)
+10E68  nop
+10E6C  lqd          $r88, 0xA0($r1)
+10E70  nop
+10E74  lqd          $r89, 0xB0($r1)
+10E78  nop
+10E7C  lqd          $r90, 0xC0($r1)
+10E80  nop
+10E84  lqd          $r91, 0xD0($r1)
+10E88  nop
+10E8C  lqd          $r92, 0xE0($r1)
+10E90  nop
+10E94  lqd          $r93, 0xF0($r1)
+10E98  nop
+10E9C  lqd          $r94, 0x100($r1)
+10EA0  nop
+10EA4  lqd          $r95, 0x110($r1)
+10EA8  nop
+10EAC  lqd          $r96, 0x120($r1)
+10EB0  nop
+10EB4  lqd          $r97, 0x130($r1)
+10EB8  nop
+10EBC  lqd          $r1, 0x0($r1)
+10EC0  rotmi        $r6, $r24, -3
+10EC4  hbr          0x4AD4, $r46
+10EC8  nop
+10ECC  cwd          $r13, $r4, 8
+10ED0  nop
+10ED4  lnop
+10ED8  nop
+10EDC  lnop
+10EE0  cgti         $r14, $r6, 0
+10EE4  lnop
+10EE8  nop
+10EEC  shufb        $r12, $r6, $r12, $r13
+10EF0  selb         $r13, $r0, $r46, $r14
+10EF4  lnop
+10EF8  nop
+10EFC  lnop
+10F00  nop
+10F04  lnop
+10F08  nop
+10F0C  stqd         $r12, 0x0($r4)
+10F10  nop
+10F14  bi           $r13
+10F18  shli         $r13, $r16, 4
+10F1C  hbrr         0x4B2C, 0x4B08
+10F20  il           $r14, 0
+10F24  lnop
+10F28  nop
+10F2C  lnop
+10F30  nop
+10F34  lnop
+10F38  sfi          $r15, $r13, 0
+10F3C  lnop
+10F40  sfi          $r13, $r13, 0
+10F44  lnop
+10F48  nop
+10F4C  stqx         $r14, $r15, $r19
+10F50  nop
+10F54  stqx         $r14, $r15, $r10
+10F58  ai           $r15, $r15, 64
+10F5C  stqx         $r14, $r13, $r20
+10F60  nop
+10F64  stqx         $r14, $r13, $r21
+10F68  ai           $r13, $r13, 64
+10F6C  brnz         $r15, 0x4B08
+10F70  shli         $r13, $r6, 3
+10F74  hbrr         0x4C54, 0x4BC8
+10F78  sfi          $r6, $r6, 4
+10F7C  lqd          $r15, 0x0($r3)
+10F80  il           $r17, 8
+10F84  lnop
+10F88  andi         $r6, $r6, 3
+10F8C  lnop
+10F90  ai           $r13, $r13, 31
+10F94  lnop
+10F98  a            $r18, $r6, $r6
+10F9C  lnop
+10FA0  ceqi         $r6, $r6, 3
+10FA4  lnop
+10FA8  shlhi        $r15, $r15, 4
+10FAC  lnop
+10FB0  shl          $r18, $r27, $r18
+10FB4  lnop
+10FB8  selb         $r6, $r17, $r14, $r6
+10FBC  lnop
+10FC0  ilh          $r19, 0xFFFF
+10FC4  lnop
+10FC8  andi         $r13, $r13, -32
+10FCC  shufb        $r15, $r15, $r15, $r29
+10FD0  ai           $r18, $r18, -1
+10FD4  lnop
+10FD8  a            $r3, $r13, $r3
+10FDC  lnop
+10FE0  sfi          $r10, $r13, 0
+10FE4  fsm          $r18, $r18
+10FE8  ai           $r20, $r3, 16
+10FEC  rotqbyi      $r21, $r15, 0
+10FF0  ori          $r22, $r15, 0
+10FF4  rotqbyi      $r23, $r15, 0
+10FF8  ori          $r5, $r15, 0
+10FFC  rotqbyi      $r24, $r15, 0
+11000  ori          $r15, $r15, 0
+11004  lnop
+11008  rotmi        $r25, $r15, -16
+1100C  stqx         $r19, $r21, $r8
+11010  ori          $r7, $r10, 0
+11014  stqx         $r19, $r23, $r8
+11018  ceqi         $r21, $r10, -32
+1101C  stqx         $r19, $r24, $r8
+11020  rotmi        $r23, $r22, -16
+11024  lqx          $r24, $r10, $r3
+11028  selb         $r26, $r17, $r6, $r21
+1102C  lqx          $r27, $r10, $r20
+11030  selb         $r28, $r14, $r18, $r21
+11034  rotqbyi      $r29, $r15, 8
+11038  ai           $r10, $r10, 32
+1103C  rotqbyi      $r30, $r15, 2
+11040  stqx         $r19, $r23, $r8
+11044  stqx         $r19, $r22, $r8
+11048  shlhi        $r23, $r24, 4
+1104C  stqx         $r19, $r5, $r8
+11050  rotmi        $r31, $r29, -16
+11054  stqx         $r19, $r25, $r8
+11058  shlhi        $r5, $r27, 4
+1105C  stqx         $r19, $r15, $r8
+11060  nop
+11064  rotqbyi      $r27, $r29, 2
+11068  rotmi        $r21, $r23, -16
+1106C  rotqby       $r22, $r23, $r26
+11070  stqx         $r19, $r30, $r8
+11074  stqx         $r19, $r31, $r8
+11078  nop
+1107C  rotqbyi      $r24, $r23, 2
+11080  selb         $r15, $r5, $r22, $r28
+11084  rotqbyi      $r5, $r22, 2
+11088  stqx         $r19, $r29, $r8
+1108C  stqx         $r19, $r27, $r8
+11090  nop
+11094  brnz         $r7, 0x4BC8
+11098  shli         $r16, $r16, 4
+1109C  hbrr         0x4D64, 0x4CD0
+110A0  il           $r19, 0
+110A4  lqr          $r10, 0xA190
+110A8  ilh          $r21, 0x1213
+110AC  lqr          $r23, 0x9D30
+110B0  ilh          $r24, 0x1617
+110B4  fsmbi        $r7, 0x3
+110B8  ai           $r26, $r8, 0
+110BC  shufb        $r11, $r16, $r16, $r11
+110C0  ilh          $r16, 0x1A1B
+110C4  fsmbi        $r28, 0x0
+110C8  ilh          $r32, 0x1E1F
+110CC  fsmbi        $r33, 0x0
+110D0  ai           $r34, $r8, 16
+110D4  rotqbyi      $r35, $r10, 2
+110D8  a            $r11, $r23, $r11
+110DC  fsmbi        $r23, 0x0
+110E0  ai           $r36, $r8, 32
+110E4  fsmbi        $r37, 0x0
+110E8  ai           $r38, $r8, 48
+110EC  rotqbyi      $r39, $r11, 0
+110F0  selb         $r21, $r35, $r21, $r7
+110F4  lnop
+110F8  selb         $r24, $r35, $r24, $r7
+110FC  lnop
+11100  selb         $r16, $r35, $r16, $r7
+11104  lnop
+11108  selb         $r7, $r35, $r32, $r7
+1110C  lnop
+11110  andi         $r28, $r28, 2
+11114  lnop
+11118  rotmi        $r42, $r19, -1
+1111C  shufb        $r32, $r41, $r39, $r32
+11120  a            $r43, $r28, $r19
+11124  stqx         $r41, $r19, $r9
+11128  andi         $r19, $r33, 2
+1112C  lqx          $r28, $r11, $r26
+11130  rotmi        $r41, $r43, -1
+11134  lqx          $r33, $r11, $r34
+11138  a            $r19, $r19, $r43
+1113C  shufb        $r35, $r32, $r39, $r35
+11140  andi         $r44, $r23, 2
+11144  stqx         $r32, $r43, $r9
+11148  rotmi        $r32, $r19, -1
+1114C  lqx          $r23, $r11, $r36
+11150  a            $r43, $r44, $r19
+11154  stqx         $r42, $r39, $r26
+11158  andi         $r37, $r37, 2
+1115C  shufb        $r40, $r35, $r39, $r40
+11160  rotmi        $r42, $r43, -1
+11164  stqx         $r35, $r19, $r9
+11168  a            $r19, $r43, $r37
+1116C  lqx          $r37, $r11, $r38
+11170  ceqi         $r44, $r11, -64
+11174  stqx         $r41, $r39, $r34
+11178  selb         $r41, $r10, $r21, $r28
+1117C  stqx         $r32, $r39, $r36
+11180  selb         $r32, $r10, $r24, $r33
+11184  stqx         $r42, $r39, $r38
+11188  ori          $r39, $r11, 0
+1118C  stqx         $r40, $r43, $r9
+11190  selb         $r35, $r10, $r16, $r23
+11194  shufb        $r41, $r40, $r11, $r41
+11198  ai           $r11, $r11, -64
+1119C  lnop
+111A0  selb         $r40, $r10, $r7, $r37
+111A4  brz          $r44, 0x4CD0
+111A8  sfi          $r11, $r19, 16
+111AC  lqx          $r16, $r19, $r9
+111B0  rotmi        $r10, $r19, -1
+111B4  cwd          $r21, $r4, 12
+111B8  sfi          $r23, $r13, 0
+111BC  hbrr         0x4E84, 0x4DB8
+111C0  sfi          $r13, $r13, 0
+111C4  fsmbi        $r24, 0xFFF
+111C8  nop
+111CC  fsmbi        $r7, 0x3F
+111D0  ai           $r26, $r13, -32
+111D4  shufb        $r12, $r10, $r12, $r21
+111D8  nop
+111DC  rotqby       $r11, $r16, $r11
+111E0  nop
+111E4  lqr          $r16, 0xA4E0
+111E8  nop
+111EC  stqd         $r12, 0x0($r4)
+111F0  nop
+111F4  stqx         $r11, $r19, $r9
+111F8  ceqi         $r19, $r23, 0
+111FC  shufb        $r4, $r4, $r9, $r16
+11200  ai           $r26, $r26, 32
+11204  lqx          $r10, $r29, $r8
+11208  selb         $r21, $r17, $r6, $r19
+1120C  lqx          $r9, $r15, $r8
+11210  selb         $r15, $r14, $r18, $r19
+11214  lqx          $r19, $r25, $r8
+11218  ori          $r28, $r23, 0
+1121C  lqx          $r25, $r23, $r3
+11220  lqx          $r29, $r30, $r8
+11224  lqx          $r30, $r31, $r8
+11228  lqx          $r5, $r5, $r8
+1122C  lqx          $r31, $r23, $r20
+11230  ai           $r23, $r23, 32
+11234  shufb        $r19, $r19, $r9, $r16
+11238  shlhi        $r25, $r25, 4
+1123C  lqx          $r27, $r27, $r8
+11240  lqx          $r32, $r22, $r8
+11244  shufb        $r11, $r11, $r12, $r16
+11248  nop
+1124C  shufb        $r12, $r29, $r30, $r16
+11250  shlhi        $r29, $r31, 4
+11254  lqx          $r9, $r25, $r8
+11258  rotmi        $r30, $r25, -16
+1125C  rotqby       $r22, $r25, $r21
+11260  selb         $r4, $r4, $r11, $r24
+11264  rotqbyi      $r11, $r25, 2
+11268  selb         $r12, $r19, $r12, $r24
+1126C  shufb        $r19, $r32, $r5, $r16
+11270  nop
+11274  shufb        $r10, $r10, $r27, $r16
+11278  selb         $r15, $r29, $r22, $r15
+1127C  rotqbyi      $r5, $r22, 2
+11280  rotmi        $r21, $r22, -16
+11284  lqx          $r11, $r11, $r8
+11288  selb         $r19, $r4, $r19, $r7
+1128C  rotqbyi      $r29, $r15, 8
+11290  selb         $r10, $r12, $r10, $r7
+11294  lqx          $r4, $r30, $r8
+11298  rotmi        $r25, $r15, -16
+1129C  stqx         $r19, $r13, $r3
+112A0  nop
+112A4  lqx          $r12, $r21, $r8
+112A8  rotmi        $r31, $r29, -16
+112AC  rotqbyi      $r27, $r29, 2
+112B0  nop
+112B4  stqx         $r10, $r13, $r20
+112B8  ori          $r13, $r26, 0
+112BC  rotqbyi      $r30, $r15, 2
+112C0  nop
+112C4  brnz         $r28, 0x4DB8
+112C8  nop
+112CC  bi           $r0

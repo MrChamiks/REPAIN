@@ -1,0 +1,931 @@
+# PAIN (BCES00548) static recompilation — working notes
+
+Everything lives in `D:\PainRecomp` (portable toolchain, nothing installed system-wide).
+
+## Layout
+| Path | What |
+|---|---|
+| `tools\` | Python 3.13, CMake, Ninja, LLVM/clang-cl, xwin MSVC SDK (`msvc-sdk`), RPCS3 (firmware 2.60 installed), ps3recomp SDK zip |
+| `ps3recomp\` | toolkit clone; local fixes saved in `patches\ps3recomp-pain.patch` |
+| `game\disc\` | disc contents; `game\EBOOT.ELF`, `game\prx\*.prx` decrypted (RPCS3 "Decrypt PS3 Binaries") |
+| `game\prx_lifted\` | relocated level-script images loaded at run time |
+| `work\loader\` | ppu_loader output (`EBOOT.functions.json` is patched by `split_functions.py`) |
+| `work\recompiled\` | lifted EBOOT (re-run `postlift.py func_00011810` after every re-lift) |
+| `port\` | the game project: `main.cpp`, `pain_prx.cpp`, `pain_coro.cpp`, `spu_pm\`, `prx\` |
+| `PlayPain.cmd` | launches the port; log goes to `work\last_run.log` |
+
+## Rebuild pipeline
+1. `python tools/ppu_loader.py game/EBOOT.ELF -o work/loader`
+2. `python work/split_functions.py work/loader/EBOOT.functions.json $(cat work/jt_split.txt)` (inline jump-table targets)
+3. `python tools/ppu_lifter.py game/EBOOT.ELF --functions work/loader/EBOOT.functions.json --hle-stubs work/loader/EBOOT.imports.json --code-end 0x964a64 --chunks 32 -o work/recompiled`
+4. `python work/postlift.py work/recompiled func_00011810`
+5. Level scripts: `python work/build_level_prx.py ps3recomp game/prx port game/prx_lifted <key|all>`
+6. `cmake --build port/build -j 8` (configured with `port/toolchain-portable.cmake`, `-DPORT_SPU_INPUTS=game/EBOOT.ELF`)
+
+## Fixed so far
+- SPURS job-manager policy module captured (`SPU_DUMP_MISS`), lifted at LS 0xA00 (`work/lift_pm.py`), registered (`port/spu_pm`).
+- `cellSpursRemoveWorkload` returned CORE_ERROR_BUSY (0x8041070A); the game retries only on POLICY_MODULE_ERROR_BUSY (0x8041080A).
+- D3D12 backend forced depth test on for guest-FP draws; now honours the guest depth state (black screen fix).
+- `sys_prx_load_module` / `start_module` for LevelScript.sprx (`port/pain_prx.cpp`), incl. sys_libc/libstdcxx import aliases.
+- Coroutines: `func_00011810` is a stack-copying context swap; replaced by Windows fibers keyed by (current coroutine, frame) (`port/pain_coro.cpp`).
+- Inline relative jump table in `func_0091F78C` (+1 in `func_00056F18`) the lifter missed → targets split into entries.
+
+## Current blocker (tutorial)
+After "X Continue" the main thread loops in the Havok job system (`func_0089AA7C`, PPU getNextJob/processJobs)
+and never returns to the frame loop. Facts:
+- Havok job queue header at 0x60BE1CE0: 4 sub-queues {buf, cap 0x80, head, tail, count}. Queue 0 drained by SPU ELF 0xC57B00
+  (image 395604585), queue 3 by ELF 0xC34400 (image 269686199, loads a 0x1D20-byte overlay from 0x60BEA800).
+- Shared lock line 0x60BE3900 (SPU GETLLAR/PUTLLC) + PPU recursive cellSyncMutex at 0x60BE3940: coherent, not stuck.
+- hkSpuUtil Helper (tid 18) receives SPU events on queue 3 (ports 10..15) fine. Main also polls queue 4 (normal: RPCS3 does too).
+- Havok SPU tasks start with correct args and finish (none blocked).
+- RPCS3 reference: reaches the same "Continue" screen; keyboard input there did not get through, so no comparison past it yet.
+- The 0x1D20-byte block ELF 0xC34400 GETs from 0x60BEA800 into LS 0x2A280 (.bss) is job DATA (pointer tables),
+  not an overlay (dumped with `PAIN_DUMP` to `work\havok_ovl_60BEA800.bin`).
+- Main thread stack while stuck: `func_0089AA7C+0xD4` <- `func_00796B38+0x2D8` <- `func_0078BAF8` <- ... <- `func_00221CEC` (frame update).
+Next: read `func_0089AA7C` exit condition / which job the PPU waits for; check queue 2 (PPU-side jobs, count 1 seen).
+
+## Other findings (night of 22→23 Oct)
+- Havok SPU tasks end with taskset syscall 0 (EXIT) at LS 0xA70 from lr 0x0CEF0 (`SPU_HALT_IMG=269686199`): normal exit, not a crash.
+  All SPU task dispatches hit a lifted image (2 Havok ELFs: 0xC57B00 and 0xC34400).
+- Title/menu background: the 2560x720 surface at 0x790000 is sampled but never rendered by any PPU-visible draw
+  (no offscreen RT from boot to menu, `work\rsxcap_boot`). With Ice, scene command buffers come from SPU (WWS) jobs.
+- 11 WWS job modules are embedded in the EBOOT (magic 0xC0DEC0DE at file 0xB49520, 0xB5C220, 0xC640E0, 0xC757E0, 0xC85A20, ...).
+  PAIN's header: `3x ila | entry | size | 0 | x | C0DEC0DE` (magic at +0x1C), unlike the toolkit's 4x ila / +0x20.
+  They are not lifted yet (job code runs via the SPU interpreter or not at all) -> lead for both missing 3D and level rendering.
+  `work\find_jobmods.py` needs its header parse adjusted; `tools\lift_jobmods.py` assumes base 0x4000 and entry at +0x10.
+- RPCS3 (portable, fw 2.60) runs PAIN to the tutorial's "Continue" screen; keyboard: X = Cross, Return = Start, arrows.
+  Keys go through `work\rpcs3_key.ps1` (no Alt focus trick before a real key) and screenshots through `work\rpcs3_shot.ps1`.
+
+## WWS job modules lifted (later the same night) -> tutorial no longer freezes
+- 11 job modules embedded in the EBOOT use the toolkit format (4x ila, magic at +0x20). Extract with
+  `python work/find_jobmods.py game/EBOOT.ELF work/jobmods3`, lift with the stock
+  `python ps3recomp/tools/lift_jobmods.py --jobmods work/jobmods3 --out port/spu_jobs2 --register port/spu_jobs2/jobmods_register.c --symbol-prefix pain`,
+  then `sed -i 's#"../../runtime/spu/#"#g' port/spu_jobs2/*/spu_recomp.[ch]`.
+- The job manager is now registered as image id 2 (`port/spu_pm/pain_pm_register.c`), which the runtime's WWS paths key on;
+  runtime patch: also match the module signature at LS 0x4000 (PAIN keeps a descriptor at LS[0x1320]).
+- Result: modules 204/207/209 resident and lifted; after "X Continue" the tutorial level RUNS (~0.7 FPS, ~498 draws/frame)
+  instead of freezing. Image is still black: `work\rsxcap_level` (RSX_CAP=100:3:1 + new RSX_CAP_MINDRAWS=300) shows
+  offscreen RTs 0x790000 (flat clear colour, no geometry), 0xF10000 (white), 0x1E10000 2048x2048 shadow map (garbage).
+  The final blit samples 0x790000 as a 2560x720 texture while the RT is 1280x720.
+- Level frames (`work\rsxcap_level2`): ~494 draws into 0x1E10000 (2048x2048), 1 into 0xF10000, 1 into 0x790000,
+  none into the display buffer -> the final image reaches the display some other way (RSX transfer/blit?) that the
+  backend does not reproduce, or the main pass is missing.
+- Speed: `PS3_HLE_TOP` in the level -> main thread = Havok step: ~9 SPU tasks created/s, 340k cellSyncMutexTryLock vs
+  9k unlocks per 15 s. Each physics step takes >1 s -> look at per-task cost (one host thread spawned per SPU task,
+  DMA repeat back-off Sleep(1) in spu_dma.h, lock-line polling).
+- Next: (1) Havok task speed, (2) how the level image reaches the display buffer, (3) the 2048x2048 pass content.
+- Havok task speed (`SPU_TASK_TIMING=1`, new in spu_workload.c): ~150 ms per SPU task (max ~400 ms), ~13 tasks/frame.
+  Not the DMA repeat back-off (`SPU_DMA_REPEAT_LIMIT=1e8` no change), not PPU lock contention (yield on empty
+  `sys_event_queue_tryreceive` added in sys_event.c, no change). PC samples: image 395604585 sits at LS 0xB360
+  = SPU-side cellSync lock acquire (GETLLAR line, wait LR-lost event via RdEventStat mask 0x400, retry).
+  Next idea: count GETLLAR retries / measure time in that loop; check who holds the lock word at 0x60BE3940.
+
+## Level image: inline vertex arrays (current work)
+- No NV3089 blits in the level (`NV3089_GATE` log empty) and display buffers never change (0x10000 / 0x3D0000).
+- The level's full-screen passes (op495 -> RT 0xF10000, op497 -> RT 0x790000, sampling 0xF10000 as 2560x720) are
+  recorded with n=1: they send their quad through NV4097_INLINE_ARRAY (0x1818). `libs/video/rsx_dispatch.c`
+  collects inline data (M_INLINE_ARRAY, delivered at END) but the D3D12 path (`rsx_commands.c` ->
+  `rsx_d3d12_backend.c`) never draws it -> post-processing / final composite missing -> black screen.
+- Plan: in `rsx_commands.c`, accumulate 0x1818 words; at SET_BEGIN_END(0) with inline data, copy it to a scratch
+  guest area, point each enabled vertex attribute at its interleaved offset (stride from
+  SET_VERTEX_DATA_ARRAY_FORMAT, attributes packed in index order), issue the normal draw-arrays path with
+  count = bytes / stride, then restore the attribute offsets.
+- Also still open: why nothing is drawn into the display buffer itself (maybe also inline), Havok task speed.
+- Result: INLINE_ARRAY support added in rsx_commands.c (correct, but PAIN's level does not use it). The n=1 passes are
+  plain QUADS (4 verts, float4 a0 stride 16, 976-byte VP) -- they do draw.
+- Nothing is ever drawn into the display buffers; added `PAIN_PRESENT_RT=790000` (backend: composite that RT onto
+  the backbuffer each frame). With it the level shows a flat mauve frame (fog/sky colour) instead of black.
+- RT 0x1E10000 (2048x2048) = shadow map with depth packed into RGBA (looks like noise) -> correct-ish.
+- So the MAIN geometry pass never reaches the backend as recorded draws (only 1 quad each into 0x790000/0xF10000).
+  Next: log draws that fail to record (draw_indexed / draw_arrays returning emitted=0) for non-shadow surfaces --
+  e.g. index buffers in main memory/IO space, unsupported index/vertex formats.
+- Debug switches added: `SMALLDRAW_DBG=1`, `RSX_BE_TRACE=<n>`, `PAIN_PRESENT_RT=<hex>`, `SPU_TASK_TIMING=1`.
+
+## Main pass found (03:45, 23 Oct)
+- `DROPDRAW_DBG=1` + `VBFULL=1`: main-pass indexed triangles into RT 0xF10000 (16-bit indices in main memory,
+  idxdma=0x11) were truncated to 0 vertices because the per-frame VP vertex buffer (MAX_VERTICES 393216 x 256 B)
+  was already full after the shadow pass. Raised MAX_VERTICES to 1572864 and MAX_DRAWS to 8192
+  (rsx_d3d12_backend.c). A level frame is now ~2290 draws: 788 shadow (0x1E10000) + 1496 main (0xF10000).
+- RT 0xF10000 now shows the tutorial city geometry (`work\rsxcap_level3\sheet.png`), but black/white only.
+  0x790000 (post/composite) still flat; try `PAIN_PRESENT_RT=F10000` to look at the scene.
+- Next: main-pass fragment shading (black/white), composite into 0x790000, then FPS (~0.7, Havok ~150 ms/task).
+- MAX_VERTICES raised again to 3145728 (VBFULL now 0). Full level frame (`work\rsxcap_level4`, RSX_CAP_MINDRAWS=1500):
+  788 draws 0x1E10000 (shadow) + 1921 draws 0xF10000 + 1613 draws 0x790000 + 4 draws to the display buffer.
+  The backbuffer shows the HUD (score counters "0 0 0") -> the frame runs to its end. 0xF10000 and 0x790000 are
+  black in that frame -> next: why the main/colour passes shade to black (FP decompile, textures, blend, depth),
+  using PAIN_FP_WHITE / PAIN_FP_EXPR / FP_TEX_FP on the 0x790000 draws' fp addresses from the manifest.
+- Memory note: VP vertex buffer is now 3145728 x 256 B x 2 = 1.5 GB upload heap; shrink the VPSlot format later.
+- Tests on the colour pass into 0x790000 (1613 draws, fps 0x0D81C001 etc., blend=1, cmask=F):
+  * `PAIN_FP_WHITE=1` -> 0xF10000 and backbuffer white, 0x790000 STILL black (`work\rsxcap_white2`).
+  * `DEPTH_OFF=1` -> 0x790000 still black (`work\rsxcap_nodepth2`).
+  => those draws rasterise nothing at all: not depth, not FP. Check next: VP output positions for those draws
+     (RSX_DBG_CB / vp constants dump in the manifest), scissor, `CULL_OFF=1`, viewport, and whether the RTV bound
+     for "rt=0x790000" is really that surface (MRT / color_target selection, current_rt_off()).
+  * `CULL_OFF=1 DEPTH_OFF=1 PAIN_FP_WHITE=1` -> 0x790000 77% lit (geometry rasterises once culling+depth are off).
+  * `CULL_FLIP=1` alone -> still black. `CULL_OFF=1 DEPTH_OFF=1` with real shaders -> black again.
+  => two problems in the colour pass: (a) triangles rejected by cull (+ depth) state, (b) real FPs output
+     black/transparent (blend=1) -> probe with `PAIN_FP_EXPR` on the colour-pass fps (tex sample, tc0, col0)
+     plus CULL_OFF/DEPTH_OFF to see which input is empty (textures in main memory? vertex outputs?).
+  * `CULL_OFF=1 DEPTH_OFF=1 PAIN_FP_EXPR="float3(frac(input.tc0.xy),0.5)"` -> the whole tutorial city with valid
+    UVs (`work\rsxcap_tc0\rt790.png`). Geometry + UVs correct. Next probe: texture samples
+    (`rsx_tex[0].Sample(rsx_samp[0], input.tc0.xy)`), then fix cull/depth state for this pass.
+  * tex0 probe -> all black. ROOT CAUSE: in the colour pass, t0 is ALWAYS 0xC0F10000 = the previous pass's RT
+    0xF10000 (light/prepass buffer), declared as a 2560x720 LN A8R8G8B8 texture (2x horizontal MSAA storage,
+    pitch 10240) while the backend made that RT 1280x720. Guest memory there is empty (nz=0), so the RT->texture
+    substitution must be failing on the size mismatch. Fix: in the D3D12 texture bind path, map a texture whose
+    offset equals an offscreen RT to that RT even when width == 2*RT width (normalized UVs make it transparent);
+    look for off_rt_find / SCREENTEX in rsx_d3d12_backend.c.
+  * CORRECTION: that root cause was wrong (tex raw is 0x00F10000 and matched the RT already). Real causes, all fixed
+    in rsx_d3d12_backend.c / rsx_commands.c:
+
+## LEVEL IMAGE ON SCREEN (05:50, 23 Oct) -- `work\rsxcap_slots\frame_00\rt_00790000.png`
+Frame structure: 0x1E10000 depth-only shadow map (cmask=0, zeta=0x1E10000) -> 0xF10000 Z-prepass that writes a
+shadow/light MASK (zeta 0x1690000), then z-fail stencil shadow volumes (99 draws cmask=0, two-sided stencil
+INCR/DECR_WRAP) + 1 fullscreen black quad stencil-tested -> 0x790000 colour pass (LEQUAL, no Z write, same zeta,
+samples 0xF10000 at screen pos + albedo + env cube on unit 14) -> 4 draws to the display buffer.
+Fixes:
+1. Depth kept across a colour-target switch when the zeta offset is unchanged (`DEPTH_KEEP=0` reverts). Draws now
+   record `zeta`; manifest prints zeta/dk/cull and clear masks.
+2. Stencil: rsx_commands tracks STENCIL_MASK(0x32C), two-sided + back stencil (0x348-0x364); depth key is now u64
+   with full stencil state, PSO builds DepthStencilState, OMSetStencilRef per draw (`STENCIL_OFF=1` disables).
+3. RT feedback: a draw sampling its own target reads a CopyResource snapshot (OffRT.fb), refreshed only when dirty
+   (`RT_FEEDBACK=0` disables).
+4. 16 texture units (RSX_TEX_UNITS): root table t0-t15, 16 static samplers, per-draw SRV window of 16. PAIN binds
+   its ambient cube at unit 14 and textures up to unit 8.
+5. Texture cache VP_TEX_SLOTS 96 -> 2048: the level binds hundreds of textures; beyond 96 every bind got a null SRV
+   (albedo = 0 -> black, alpha 0 -> blended away). THIS was the "black colour pass".
+6. off_rt_find also matches offsets with the 0xC0000000 local-EA bits set.
+Result: sky, city, reticle, Jarvis on the catapult are visible, but the scene is far too dark: the 0xF10000 shadow
+mask is mostly black because the shadow map (depth in zeta 0x1E10000) is never available as a texture (depth-only
+pass writes the shared D3D depth buffer only). Next: depth-texture support (typeless depth, copy per zeta, bind
+when a texture offset == a rendered zeta), check which format the prepass binds it with (`TEX_UNSUP_DBG=1`).
+Also thin bright edge lines (z-equality between prepass and colour pass?).
+New probes: `PAIN_FP_ALPHA1=1` (force output alpha 1), `PAIN_FP_EXPR` now also works on MRT FPs, `TEX_UNSUP_DBG=1`.
+
+## FULL LEVEL FRAME CORRECT (06:40, 23 Oct) -- `screens\pain_tutorial_port.png`
+7. Per-zeta depth buffers (ZBUF, `ZBUF=0` reverts to the single shared buffer): DSV heap 1+8, each guest zeta
+   offset gets an R24G8_TYPELESS buffer sized to its targets; pass switch binds it (no clear, the guest clears).
+   A texture bound at a zeta offset (depth formats 0x90-0x95, or no colour RT there) samples it via an R24 SRV.
+   PAIN: shadow map = zeta 0x1E10000 bound on unit 0 as DEPTH24_D8 2048x2048 with compare GEQUAL + linear;
+   post pass reads zeta 0x1690000 as Y16_X16 (we hand it R24 depth in .r -- fog looks right).
+8. Depth-compare sampling: textures now carry ADDRESS/FILTER/CONTROL0; `dr_shadow_bits` folds one shadow unit
+   into depth-key bits 55-63; FP compiled with new `rsx_fp_decompile_shadow_ex` (cube mask + shadow descs).
+   This also FIXED cube maps: the backend used to decompile with cube mask 0 (Texture2D array) while binding a
+   cube SRV. `SHADOW_OFF=1` disables.
+Remaining visual issues: none obvious in the tutorial frame. Next: performance (Havok SPU tasks ~150 ms each,
+~0.7 FPS), then menus/title background, other levels (lift remaining level PRX modules).
+
+## Performance (07:00-08:00, 23 Oct): 0.33 -> ~3.1 FPS in the tutorial
+- `PAIN_PROF=<start s|-1>:<secs>:<path>` (port\pain_prof.cpp): whole-process sampler (suspend + RIP, unwinds out of
+  system DLLs to the first caller in the exe, "wait<-X"). `-1` = start when `<path>.go` exists. Symbolize with
+  `work\prof_report.py <samples> port\build\PainRecomp.map` (/MAP now emitted by the port build).
+- FIX 1 (x10): `mfc_for()` (spu_channels.c) ran getenv("SPU_PCSAMPLE") + a shared-lock list walk on EVERY MFC
+  channel access; SPU threads spent 50-76% there. Now a per-thread cached (ctx -> engine) with a release generation.
+  Havok SPU tasks 150 ms -> 11 ms.
+- FIX 2: `barrier_watch_hit` (every guest store) early-outs unless a watch is armed (was ~11% of the main thread).
+- FIX 3: noisy logs gated by `ps3_log_verbose()`; measure with `PS3_VERBOSE=0`.
+- FIX 4: indexed draws stay indexed (`VP_INDEXED`, index ring + DrawIndexedInstanced; rsx_commands merges the
+  256-index DRAW_INDEX_ARRAY batches of one BEGIN/END, `RSX_IDX_MERGE=0` reverts): verts/frame halved, FPS same.
+- Not the bottleneck: GPU (`gpuwait` 0 in PERF), FIFO drain cadence (`FRAME_CLOCK_MS`, default now 1; the runtime's
+  kick event `GCM_KICK_WAIT=1` hangs the boot on the network-init screen -> opt-in only).
+- Remaining per frame (~320 ms): PPU threads busy in lifted code + waits on RSX refs / semaphores; RSX thread ~40%.
+- Boot also redid the HDD install every time: cellSysCacheMount always answered CLEARED and /dev_hdd1 was
+  unmapped. Now RELAYED when the host cache dir exists; scripts set `PS3_HDD1_ROOT=D:/PainRecomp/work/hdd1`.
+- Intermittent: sometimes the main renderer never starts (stuck on "Initialisation De Reseau", 1 draw/frame) while
+  the game logic runs on. Seen ~3 times in ~20 runs. Not investigated yet.
+- `work\bench.ps1` [-Seconds n] [-Cap] [-Prof] [-Env @{..}] [-Menu]: boots, reaches the tutorial on log markers,
+  then measures; prints phase times. DEFAULT = the game's own dev AUTORUN: `work\autorun_tutorial.txt` is copied to
+  `USRDIR\autorun.txt` for the run (format: whitespace tokens `Theme= Downtown`, `Challenge= Tutorial`,
+  `Solution= Themes/Downtown/Levels/SinglePlayer/Tutorial/scene_PS3Solution/Solution.chl`; other keys: Character=,
+  Character2=, ThemeIcons=, ThemeAudio=, BaseChallenge=, ChallengeName=). Level on screen in ~45 s instead of ~5 min.
+  (No Jarvis on the slingshot -- Character= not found yet; `Art/Characters/Models/Jarvis/Jarvis_PS3Data/Jarvis` did not
+  take.) `-Menu` uses title/menus instead (START until "LOAD complete", UP x3, X).
+- The game's HDD install writes `USRDIR/CacheFlags/CacheDone.flg`; the folder was missing -> created (install still
+  shows its dialog on each boot but the autorun path no longer waits on it).
+- Later the same morning: texture binds only for units the FP samples (`dr_fp_units`, `FP_ALL_UNITS=1` reverts),
+  texture-slot hint table + empty-slot-first eviction, per-draw getenv calls cached, store-watch fast path forced
+  inline (`barrier_watch_hit` was 23% of the main thread), batch vertex fetch `rsx_fetch_vertices` (2.2x,
+  `VP_BATCH_FETCH=0` reverts), index ring written once (no WC read-back). render_frame 1.2 s -> 0.25 s / 20 frames.
+  FPS ~3.5: the bottleneck is now the PPU game code (main thread), not the backend.
+- Inline guest STORES (vm_write*_inl in the lifted header, generated by ps3recomp/tools/ppu_lifter.py and patched
+  into work/recompiled/ppu_recomp.h): fast path unless a store diagnostic is armed (`vm_inline_st_ok`), the barrier
+  probe window is hit, or the 128-byte line is SPU-reserved (exported `g_spu_coh_bitmap_p` / `g_spu_coh_armed`).
+  `PPU_NO_INLINE_STORES` in runtime files that define/declare the out-of-line accessors.
+- The main thread's hot loop is `func_004F477C` -> `func_0092A480` -> `func_004F2B04`: min() of five 16-bit
+  counters vs a target = a SPU job-completion spin (game code is an unoptimised build). So SPU job latency/speed is
+  the critical path. `PAIN_PROF_DEPTH=n` makes the profiler record call chains ("C" lines; prof_report.py prints them).
+- SPU jobs were partly INTERPRETED: (1) indirect branches to targets with the low 2 bits set (bi 0x123F1) missed
+  the lifted table -> `spu_indirect_branch` now masks `& ~3`; (2) computed jumps into mid-function addresses:
+  relifted job modules 203 (`jobmod_3b6e4ed16a69_e11b00`, extra entries 0xBC7C..0xBC94 step 4, 0x12560) and 204
+  (`jobmod_44bee26f4a72_e80`, 0x4600, 0x4608, 0x5300, 0x5318) with `LBP_JOBMOD_EXTRA_FUNCS` (one module per run:
+  copy its .bin into a temp dir, lift_jobmods.py --jobmods tmp --out tmp/out, copy spu_recomp.[ch] into
+  port/spu_jobs2/<module>/ and fix the include paths). `SPU_INTERP_LOG=1` lists interpreted entries + overlay
+  misses (`[spu-interp]`, `[spu-ovl-miss]`). The overlay lookup also retries the module staged at LS 0x4000.
+  -> ~3.7 FPS. Remaining interpreted: PM stub at 0xA68 (runtime-generated, expected).
+- SPURS kernel: ReadyCountStore now wakes the kernel; `SPURS_IDLE_MAX` (default 4) caps the PM idle back-off
+  (0 was slower). VP vertex buffer back to 1.5M vertices (768 MB), memory pressure made vtx time erratic.
+- Build: `PAIN_AVX2` (default ON) compiles everything with /arch:AVX2 so the SPU helpers use SSE4.1/FMA paths
+  (spu_shufb was the scalar byte loop under SSE2). Needs an AVX2 CPU (user's: Ryzen 7 5700X3D).
+  -> 3.7 -> ~7.5-8 FPS in the tutorial (x24 since this morning).
+- autorun: `Character= Jarvis` works (path pattern `Art/Characters/Models/%s/%s_PS3Data/%s`).
+- Profiler: the stack walk ran while threads were suspended and could deadlock (heap) or fault in RtlVirtualUnwind
+  (a WER dialog "instruction at 0x7FF9... read 0x6FC8" popped up for the user). Now: locals only while suspended,
+  unwinding under SEH (`prof_unwind`), maps updated after ResumeThread.
+- More log spam gated (`[spu_workload] ... RETURNED`, `PM NOT LIFTED`, `[HOTREAD]`), per-bind getenv cached.
+- bench.ps1 `-Actions @('sleep:3000','press:0x4000:12','sleep:2500','cap')`: scripted pad + file-triggered capture
+  (`RSX_CAP=go[:count[:stride]]`, the driver creates `<RSX_CAP_DIR>\cap.go`). Holding X 12 polls launches Jarvis.
+- BUG (user report): the flying character's body renders in the colour-pass CLEAR colour (142,119,127 pink).
+  Not depth (DEPTH_PASS_BIAS[_ALL]/DEPTH_PASS_SLOPE probes: no change), not stencil, not a missing texture format,
+  not SEMAPHORE_ACQUIRE (GCM_SEMA_ACQUIRE=1: no change). `PAIN_FP_ALPHA1=1` (force alpha 1) shows him fully
+  textured -> his body FP outputs alpha ~0 and SRC_ALPHA blending hides it. `work\bisect_fp.ps1` bisects the
+  colour-pass programs (`PAIN_FP_ALPHA1=<lo>-<hi>` now takes an address range; list in work\colour_fps.txt).
+  -> WRONG LEAD: alpha forced to 1 everywhere still pink in most frames (pink counts are noisy per launch).
+  REAL CAUSE: skinned vertices rewritten between the Z-prepass and the colour pass (colour-pass geometry is a
+  different pose, so it fails LEQUAL against the prepass depth; `ZBUF=0 DEPTH_KEEP=0` hid it). FIXED by two PAIN
+  defaults set in port/main.cpp: `GCM_REFPOLL=0` (no read-driven fence publication ahead of the walker) and
+  `GCM_SEMA_ACQUIRE=1` + `GCM_SEMA_ACQUIRE_MS=200` (RSX waits on SEMAPHORE_ACQUIRE for the skinning jobs).
+  3/3 mid-flight captures clean, FPS unchanged (~7). Pink-pixel counter: (142,119,127) in the backbuffer.
+- SHADOWS FIXED: the shadow compare was reference-first; texel-first (`RSX_SHADOW_SWAP`, default 1 in
+  rsx_fp_decompiler.c) gives a correct mask (it was almost all "in shadow"). Acne fixed by quantizing the reference
+  to 24 bits minus `RSX_SHADOW_EPS` (default 1e-3). PAIN uses no polygon offset (methods 0x1870/0x1E78/0x1E7C are
+  tracked anyway: rsx_state.poly_offset_*, PSO DepthBias via cull-key bits 8-15, `POLY_OFFSET_*`).
+- Colour vs the console (user reference screenshot: brighter, more saturated, pink/teal hotel, sandy ground):
+  0x1FD8 SET_SHADER_PACKER = 1 (sRGB output?) -- `SRGB_OUT=1` encodes FP output: hues match the reference but the
+  frame is washed out (no texture has gamma bits: TEXTURE_ADDRESS>>20 all 0, `TEX_GAMMA_DBG`). Left OFF. The final
+  pass 0x02E66001 is a distance desaturation (depth via Y16_X16 reads ~0.98-1.0, plausible). Open item.
+- Tools added: `RSX_CAP_ALPHA=1` (alpha of RTs as *_a.bmp), `RSX_METHOD_SEEN=1` (each RSX method once),
+  `TEX_GAMMA_DBG`, `ZTEX_MAP0`, `ZTEX_SKIP_BOUND`, `DEPTH_PASS_BIAS[_ALL]`/`DEPTH_PASS_SLOPE`, `VPFETCH_DBG`.
+- Erratic: in some runs the vertex fetch is ~7x slower for the whole run (vtx 3.4 s vs 0.5 s / 20 frames,
+  FPS 4.4 vs 7). Not the per-vertex fallback (`VPFETCH_DBG` = 0 hits). Open item.
+- CRITICAL PATH (profile 23 Oct ~12:00): ONE SPU worker thread runs job module 203 (`jobmod_3b6e4ed16a69_e11b00`)
+  at ~100% while the main thread spins waiting for it; other SPU workers are 60-80% idle. In that thread:
+  `spu_ls_read_probe` 11.5% (called on every LS read whenever ctx is the WWS PM image 2 in policy mode) -> now
+  range-gated in spu_ls_read128 (spu_context.h): 7 -> ~9-9.7 FPS. Next overheads per trampoline step
+  (SPU_DRAIN macro in spu_context.h): yz_lockstep_tick, spu_task_launch_check (spu_drain.c: getenv-cached checks,
+  spu_check_stack_reset), spu_take_interrupt check, spu_pchist_tick; plus spu_lookup/spu_indirect_branch/
+  spu_depth_guard. Then: can job 203's work be spread over several SPUs (completion = min of 5 counters, i.e. the
+  game expects 5 SPUs; check SPURS max contention / ready count / priority lanes in spurs_kernel_thread)?
+- SPURS parallelism is faithful: two instances, 2 SPUs (WWS jobs, wid 0) + 3 SPUs (Havok tasks, wid 1), maxcont 3
+  (`SPURS_SCHED_DBG=1`). So job 203 is slow because lifted SPU code is slow, not because of scheduling.
+- Critical SPU thread after the probe fix: job code ~60%, dispatch overhead ~17% (spu_task_launch_check 4.6,
+  spu_lookup 4.0 -> now a per-thread (addr,image)->fn memo, spu_indirect_branch 3.4, spu_drain_call 2.5,
+  spu_irq_regs_maybe_restore 2.0 = 2 KB register copy per WWS interrupt return). ~9.3-10 FPS.
+- Ideas for the next x3: better SPU lifter codegen (gpr[] kept in host registers / fewer ctx round-trips),
+  inline the per-step SPU_DRAIN checks, cheaper WWS interrupt save/restore, PPU spin loop yields.
+- USER GOAL: >= 30 FPS (now ~10). Main thread spins on SPU job completion (func_004F477C ->
+  func_004F2B04), so SPU job throughput/latency is the critical path; then RSX thread (vertex fetch).
+
+## SPU helper codegen (23 Oct, late morning): ~10 -> ~13.3 FPS standing, 17-26 FPS in flight
+- `work\prof_annot.py <prof.txt> <map> <exe> <func> [tid]`: per-instruction annotation of one function
+  from a PAIN_PROF profile (llvm-objdump). Showed the hot job loop at ~10 x86 instructions per SPU op.
+- spu_helpers.h, x86: byte permutes (rotqby/rotqbyi/shlqby/shlqbyi/rotqmby/rotqmbyi/*bybi) were SPU_W byte
+  loops -> pshufb (`spu__perm`, SPU_X86_PERM); cflts/cfltu/csflt/cuflt AVX2 (exact, `_ref` kept);
+  shufb rewritten without the 4 byte-swap shuffles (control indexes host bytes directly, specials via a
+  nibble table). All checked against the _ref forms: `work\tests\test_spu_x86.c` (2M random, 0 diff).
+- spu_context.h: `SPU_LS_NO_HOOKS=1` compiles the LS probes/watches out (set for spu_jobs2 in CMake).
+- `SPU_FAST_FLOAT` (all lifted SPU sources): fa/fs/fm/fma/fms/fnms = native SSE/FMA ops, threads running SPU
+  code set MXCSR = round-toward-zero + FTZ + DAZ (`spu_host_fp_mode()` in spu_workload.c, called at the
+  pm worker / kernel / jc / raw / async / lv2 SPU thread entries; port main.cpp sets `g_spu_fast_float`).
+  Zero-sign fixed by +0.0; operands > FLT_MAX or a result AT FLT_MAX go to the exact path under RN.
+  DP helpers switch to RN around themselves. `work\tests\test_spu_ff.c`: 5M x 6 ops, 0 diff vs exact.
+  `SPU_FP_RN=1` (keep host RN) and `SPU_FP_MXCSR=<hex>` are A/B switches.
+- Profile after: critical SPU thread now ~13% idle; main PPU thread is next (vmx_vmaddfp 9.9%, vm_read32 4%,
+  the job-completion spin), then spu_task_launch_check/spu_indirect_branch (~11% of the SPU thread).
+- PINK JARVIS IS BACK (user report, also "white streaks" on rooftop edges): NOT caused by these changes
+  (old helpers: pink too; SPU_FP_RN: pink too) and not a timing race as first thought: GCM_FLIP_NEEDS_FIFO,
+  GCM_KICK_WAIT, GCM_FLIPCB_ONTICK, a PPU-side flip->FIFO-drain wait, PPU_NO_INLINE_ST: all still pink.
+  `ZBUF=0 DEPTH_KEEP=0` -> textured, so it is still colour pass failing LEQUAL vs the prepass depth.
+  A per-frame snapshot of attribute-0 positions proved the raw vertex positions are IDENTICAL between the
+  shadow/prepass draws (VBR experiment, removed). So the difference is in what the VP computes: transform
+  constants (bone matrices, likely uploaded from SPU-built command segments) or the colour-pass VP itself.
+  The colour-pass character draw does NOT go through upload_tris_vp_indexed_ib with the same attrib-0 range.
+  Clean captures (2 of ~9) all caught Jarvis in a DIFFERENT flight phase: pink seems tied to the arms-up
+  (ragdoll/physics-driven?) pose, so earlier "3/3 clean" after REFPOLL may have been capture timing.
+  `SPU_LOOKUP_MEMO=0` switch added (A/B; not the cause).
+  `MESHDBG=<n>` (rsx_d3d12_backend.c): every n-th frame one line per indexed draw (surface, index array +
+  range, attrib-0 array, fp, VP hash, transform-constant hash). Finding (frame 700 in flight): NO vertex or
+  index array is shared between passes -- all 2596 attrib-0 arrays are in main memory (0x80Dxxxxx) and each
+  pass (0x1E10000 shadow, 0xF10000 prepass, 0x790000 colour) has its own copy. So Jarvis's skinned vertices
+  are written once PER PASS by the WWS render jobs. If those jobs read the bone matrices at different times
+  (ragdoll: matrices driven by the Havok SPURS tasks running concurrently on the other instance), prepass and
+  colour pass get different poses -> LEQUAL fails -> clear colour. Fits "pink only in the arms-up physics
+  pose". Next: find what orders Havok's step vs the render jobs on HW (event flag / barrier / job-chain
+  guard / PPU wait) and check our SPURS emulation honours it; compare the skinning output of the prepass and
+  colour-pass copies for one frame (`PAIN_PEEK` on two a0 arrays of the character).
+
+## 30 FPS work, continued (23 Oct, midday): ~13-14.5 FPS standing
+- ppu_vmx.h: vaddfp/vsubfp/vmaddfp/vnmsubfp as SSE/FMA (one pshufb for the BE words, NJ flush and NaN
+  rules as masks; scalar kept as *_ref, `VMX_SCALAR_FP` to force it). `work\tests\test_vmx_x86.c`:
+  3M x 4 ops, NJ on/off, 0 diff. Needs a full PPU rebuild (~5 min). No measurable FPS change.
+- spu_drain.c: spu_task_launch_check fast path (all trace/drain getenv switches folded into one flag,
+  spu_check_stack_reset's first test inlined).
+- `work\spu_regpromote.py <orig.c> <out.c>`: post-pass that keeps SPU registers in C locals (write-back
+  of assigned registers + reload around every ctx-using statement, inside the braces for conditional
+  exits). APPLIED to port\spu_jobs2\jobmod_3b6e4ed16a69_e11b00\spu_recomp.c (original kept as
+  work\spu_recomp_e11b00.orig.c; re-run it after any relift). Image identical, gain ~+5% (in the noise):
+  with ~60 live SPU registers and 16 XMM the compiler just spills to the stack instead of ctx.
+- WHERE THE FRAME GOES (chains, `PAIN_PROF_DEPTH=10`, report prints them): the main loop (func_000C9B00)
+  waits for the SPU job list in func_001B8924 = `while (!func_004F3B00(obj+0x1F04)) usleep(80)` (17%)
+  plus the func_004F2B04 spin (15%): ~32% of the main thread is waiting on SPU job 203's thread, which is
+  ~85-97% busy (job code ~45%, dispatch ~21%: spu_indirect_branch 5, spu_task_launch_check 5,
+  spu_lookup 3, spu_drain_call 3, irq regs 2, depth guard 2). Also 8% sys_semaphore_wait in
+  func_001988B0 (render submit path) and 8% event-queue wait deep in func_001F4B50.
+- Tried and reverted: `work\spu_directxfer.py` (musttail same-image transfers instead of the trampoline
+  bounce, 425 sites in job 203): no gain (12.3-13.2 FPS), so the drain bounce is not the cost.
+- Main-thread waits, traced: (a) func_0019199C's loop at 0x191AFC spins on the GCM control `ref`
+  register (control+8, hence the out-of-line vm_read32 + ppu_rwatch_hit, ~5%) until our RSX walker
+  catches up; `GCM_KICK_WAIT=1` (walker woken on put) does not change the standing FPS (~13.8).
+  (b) the 8% sys_semaphore_wait is semaphore 2, a hand-off from guest thread 1 (and 16) to the render
+  thread 17, ~4 posts per frame (`SEM_POSTDBG=1 [SEM_POSTDBG_SKIP=n]` logs posts/waits with thread+LR).
+  So the frame is a serial chain: main PPU thread work (~50% busy, flat profile = general lifted-code
+  cost) -> SPU job 203 (~65 ms of its thread per frame, ~2-3x slower than a real SPU) -> RSX walker.
+  30 FPS needs ~2x on BOTH lifted PPU code and lifted SPU code; no single hotspot left.
+- OPEN (user, to do together with the pink Jarvis): WHITE artifacts on some surfaces -- debris on the
+  ground in the start area drawn solid white, white dashes along rooftop edges and on the ground
+  (visible in every capture, e.g. bench_rp2 bottom-left). Probably the same family (decals/overlays
+  failing or a missing texture/alpha path).
+- Next levers for x2: (1) fewer trampoline steps: same-image direct transfers
+  (`{ ctx->pc = N; g_spu_trampoline_fn = F; return; }`, 424 sites in job 203) could musttail-call F
+  instead of bouncing through SPU_DRAIN -- but SPU_DRAIN is where interrupts, the LS-0 job end and the
+  lockstep tick are checked, so only for targets != 0 and with the interrupt check kept; (2) PPU-side
+  serial work of the main thread (~50% busy); (3) RSX thread vertex fetch (29% of its time).
+
+## Cost per SPU op + the real critical path (23 Oct, early afternoon): ~16.2 FPS standing, ~30 in flight
+- `work\spu_opcost.py <prof> <map> <lines.obj> <spu_recomp.c> <func prefix> [tid]`: share of profile samples
+  per SPU operation. <lines.obj> = the image recompiled with the build's flags + `-gdwarf -gline-tables-only`
+  into work\lines\ (same code: function sizes are checked against the map). Job 203 before: spu_ls_read128
+  22.5%, regpromote entry loads 11.7%, ls_write128 8.5%, exits 8%, spu_cwx 7.1% (35 sites!), spu_chx 5.8%
+  (4 sites, 85 samples each), spu_fi 2.6%.
+- spu_helpers.h x86: c{b,h,w,d}{d,x} built as words (spu_*_v; the byte loops failed store-forwarding),
+  spu_fi in 64-bit AVX2 lanes. test_spu_x86.c extended, 0 diff. Job 203: -17% samples. FPS unchanged ->
+  job 203 was no longer THE limit.
+- `PS3_FTRACE=<start s>:<secs>:<path>` + `ps3recomp\tools\ftrace_report.py <path>` (existing timeline tool;
+  the dump happens on the first span after the window, so keep the run alive: bench -Seconds 35 and a
+  start of ~55 s): every ~80 ms frame had ONE ~50 ms RSX FIFO drain on the critical path.
+- RSX drain fixes: rsx_d3d12_backend.c printed "[D3D12] draw_arrays #n" every 1000 draws on unbuffered
+  stdout (~1 ms each, ~10% of the RSX thread) -> only with `D3D12_DRAWLOG=1`: 13.5 -> 15.3 FPS.
+  rsx_fetch_vertices: only slots up to the highest VP input (`VERTEX_ATTRIB_INPUT_MASK`, `VP_SLOT_TRIM=0`
+  off), _mm_stream_ps rows instead of a CRT memcpy per vertex, float32 BE attributes in one pshufb.
+  `GCM_KICK_WAIT=1` is now a PAIN default in main.cpp (walker woken on the guest kick, not a 1 ms sleep;
+  `GCM_KICK_WAIT=0` restores the sleep): +6%. The network-init boot stall it once caused is gone (title ->
+  main menu reached in ~40 s with and without it; bench -Menu fails afterwards in BOTH, a bench problem).
+- Now: ~16.2 FPS standing, 30.5 FPS in flight (bench_fly_def). Image unchanged.
+- Also tried: VBLANK_MS=8 (main.cpp knob, default 16): no change, pacing is not the limit.
+- rsx_fp_code_hash per 32-bit word instead of per byte, and rsx_fp_program_size only on the FP_CONSTBUF=0
+  path (two byte-wise passes over the FP microcode per draw): render_frame 0.23 -> 0.20 s / 20 frames.
+- Timeline now (bench_ft3): main thread polls ~15 ms for the SPU jobs at the start of a frame, then the
+  RSX drain (~40-48 ms) is the longest serial block. Next: overlap render_frame (D3D replay of the draw
+  records at flip, ~12% of the RSX thread) with the next frame's drain on its own thread (vp_parity rings
+  already double-buffer per frame); cheaper per-draw state (vp_record_cb 5%, vp_get_vs 2%,
+  rsx_process_method 10%, per-word gcm_io2ea in the walker).
+
+## Async D3D replay -- design notes (23 Oct; implemented, see the next section)
+render_frame() (rsx_d3d12_backend.c ~4277-5440, ~1100 lines) replays s_d3d.draws[] into the D3D12 command
+list at a flip, on the RSX walker thread (~12% of it: render_frame 5.6% + D3D driver 7%). Moving it to its
+own thread so it overlaps the next frame's drain needs, before any code:
+- draws[]/draw_count: snapshot (or double-buffer the array) at the flip; render_frame also EDITS it in place
+  (RTT_PASS/DRAW_LIMIT/FP_PICK debug filters) -- keep those on the replay side.
+- Upload rings are already split per frame (vp_parity: vertices, VP/FP constant slots, index ring); the
+  flip of vp_parity and the ring offsets reset at the end of render_frame must move to the snapshot point,
+  and the walker must not start writing parity P again until the replay that reads P has been submitted
+  (one-frame-in-flight event).
+- Shared state the replay READS while the walker WRITES: off_rt[] (replay clears .used and allocates),
+  zb (per-zeta depth buffers, zb_get in replay), the VP/VS cache (vs_idx indexes entries the walker
+  appends: needs a fixed array + publish-after-init), the texture cache / SRV slots (VP_TEX_SLOTS hint
+  table) and the "tex" uploads, which read GUEST memory at replay time (a later frame may have changed it).
+  Each needs an owner: simplest is to make all of them replay-thread-only and have the walker record only
+  plain values (addresses, formats), which it already mostly does.
+- Expected gain: up to ~12% of the RSX thread, which is the frame's critical path (~5 ms a frame).
+
+## Async D3D replay -- result (23 Oct, afternoon): works, image bit-identical, NO FPS gain -> off by default
+- `RSX_ASYNC_REPLAY=1` (rsx_d3d12_backend.c, default OFF, NOT made a PAIN default in main.cpp).
+  render_frame() is now a walker-side hand-off: waits for the previous replay to be idle, runs the bits
+  that read live record-time state (compile_vp on the first frame, legacy R8 atlas dirty/size,
+  s_present_this_frame, s_composite_src), snapshots draws[] (memcpy into s_rp_buf when async; the sync
+  path just points at s_d3d.draws), count and vp_parity, then resets the ring offsets / draw_count and
+  flips vp_parity (both modes now do this at the hand-off). The old body is render_frame_replay(); it
+  works on s_rp_draws / s_rp_count / s_rp_parity / s_rp.* (the debug filters RTT_PASS, DRAW_LIMIT,
+  DRAW_KEEP_TEX... edit the snapshot, replay side). rsx_capture_frame reads the snapshot too.
+- One frame in flight: the replay thread does wait_for_gpu() after submit+present before signalling
+  idle, so when the walker hands frame N+1 over, frame N's parity half is free again. The walker's wait
+  (rp_wait_idle) is a MsgWaitForMultipleObjects that services sent messages (the walker owns the window);
+  the titlebar SetWindowTextA from the replay thread is handed to the walker instead.
+  Replay-thread-only: off_rt[], zb_*, texture cache / SRV slots, FP PSO cache, command list.
+  vp_vs[] eviction (memmove) and the walker-side compile_vp in vp_get_vs wait for replay idle.
+  A frame with legacy (!is_vp) draws is replayed synchronously (legacy vb is not parity-split).
+  Known risk (not seen): textures and FP ucode are read from guest memory at replay time, i.e. while the
+  guest builds the next frame.
+- Measured (bench, PERF=1; new [PERF] field `rpwait` = time the walker waited for the replay):
+  standing sync 14.4-16.0 FPS (ar_sync2; ar_sync1 hit the slow-vtx mode), async 14.3-16.0 / 14.5-16.3
+  (ar_async1/2); flight sync 28-31 (ar_fly_sync), async 28-31.6 (ar_fly_async). rpwait ~0 standing.
+  Standing backbuffer.png of ar_async1/2 and ar_sync2: same SHA-256 as bench_fph1.
+- Why no gain: render_frame (~11 ms/frame on the replay thread standing) was NOT on the critical path:
+  after a flip the walker otherwise just waits for the guest's next commands, so the replay was already
+  hidden in walker idle time. The chain is gated by the guest (main PPU thread + SPU job 203) feeding the
+  FIFO, not by what the walker does at the flip. Remaining walker cost is inside the drain itself
+  (vertex fetch ~28-30% of the frame time, rsx_process_method, vp_record_cb).
+
+## Afternoon round (23 Oct): ~16.5-16.8 FPS standing
+- Register promotion of job 203 REVERTED (back to the plain lift, work\spu_recomp_e11b00.orig.c): same FPS
+  (16.3), one post-pass less to maintain.
+- spu_helpers.h: fast-float check now tests the RESULT only (an exponent-255 operand is Inf/NaN on x86
+  and always yields Inf/NaN, which the result test rejects; test_spu_ff.c still 0 diff); andbi/orbi/xorbi/
+  andhi/orhi/xorhi as intrinsics; frest/frsqest via AVX2 gathers (test_spu_x86.c extended, 0 diff).
+  ~16.3 -> 16.8 FPS, capture bit-identical to bench_fph1.
+- ppu_recomp.h (+ ppu_lifter.py template): vm_inl_ok / vm_st_inl_ok range tests folded into one compare
+  against g_vm_inl_span / g_vm_st_span (ppu_vm_inline_refresh() in ppu_loader.cpp, called at static init
+  and by main.cpp after alloc_guest_vm; 0 = everything out of line). No measurable FPS change.
+  Captures now differ from bench_fph1 by ~196 px in the slingshot/Jarvis area only: animation timing.
+  `work\pngdiff.py a.png b.png` counts differing pixels (stdlib only).
+- SPU busy spans in the timeline: spurs_pm_worker now emits PS3_FT_SPU_BUSY per policy-module run, so
+  ftrace_report shows "spu N" rows.
+- Where the frame goes now (bench_p52, ~60 ms frame): main PPU thread works only ~41% (~25 ms: lifted
+  code 34%, helpers 7%) and WAITS ~59% (19% spinning in func_004F2B04/func_0092A3F8 + ~40% blocking).
+  The two worker threads running job 203 (SecondSpurs wid 0) are ~88% busy each -> job 203 throughput is
+  THE limit; the other SPU workers are mostly idle.
+- `SPURS_EXTRA_SPUS=<prefix>:<n>` (cellSpurs.c, experiment, off): n more host lanes for an instance, the
+  guest still sees its own nSpus (guest_nspus). SecondSpurs wid 0 has maxContention 3 on 2 SPUs, and the
+  3rd lane is eligible and used -- but no FPS gain: job 203's work does not split further.
+- Tried and reverted: SPU sources at -O3 + `-mtune=znver3` (no gain). Beware: a bench run can drift
+  into another scene (vertex count drops 3x, FPS jumps to 25-30): compare the `verts` field, not just FPS.
+- So 30 FPS standing needs job 203 ~2x faster. The op-by-op lift is close to what it can be (~4 host
+  instructions per SPU op in the hot loops; ls_read128/shufb/fma dominate, all already vectorised).
+  Remaining paths: an SSA-level lift of job 203's hot functions (func_00010900 / func_00010660 /
+  func_00004E4C / func_00011458 / func_00007D9C) so values stay in registers across ops, or a native
+  re-implementation (HLE) of what job 203 computes once its algorithm is understood.
+
+## What job 203 is (23 Oct, late afternoon)
+- `SPU_DMASTAT=<img>` (spu_dma.h, in mfc_submit): bytes per MFC command, per 1 MB EA region and transfer
+  sizes, summary every 2 s. Matches spu->image_id OR spu->resident_ovl (WWS jobs run as overlays of the
+  policy module, image 2; job 203 = resident_ovl 203).
+- Job 203 per 2 s (~15 FPS): PUT (cmd 0x20) ~300 MB in ~147k transfers, GET 0x40 ~15 MB + GETL 0x45
+  ~7.5 MB (+ 0x44 lists). Reads from game data regions 0x000/0x00B/0x011/0x012/0x015/0x018 (MB), writes
+  ~10 MB per frame spread over EA 0x40F00000..0x428xxxxx (the RSX-visible geometry ring: the per-pass
+  vertex copies MESHDBG showed at IO offsets 0x80Dxxxxx). Transfers mostly 16-64 bytes.
+- So job 203 is the SPU GEOMETRY job (Edge-style): reads compact mesh data, transforms/culls (hot loop
+  func_00010900: cflts screen coords + fcgt tests + 4 quadword stores per iteration = triangle culling /
+  index output) and emits per-pass vertex+index streams for the RSX. A native re-implementation needs its
+  input mesh format reverse-engineered (multi-session). Cheaper ideas to evaluate first: (1) is the work
+  per pass redundant (same mesh processed 3x for shadow / prepass / colour)? (2) are the many small PUTs
+  costly in our MFC path (mfc_do_transfer per 16-64 B)?
+
+- Dispatch fixes (no FPS change, kept): spu_depth_guard's ring was a SHARED static written on every
+  drain step by every SPU thread (cache-line ping-pong) -> _Thread_local; yz_lockstep_tick_fast() inline
+  skips the call when lockstep is off (spu_context.h; SPU_DRAIN macro + spu_drain_call).
+- `work\prof_split.py <prof> <map>`: per busy thread, share by category (job code per module, policy
+  module, SPU runtime/dispatch, PPU code). bench_p53: the two job-203 threads are only ~71% busy (job code
+  35%, dispatch 28%, PM 7%), main PPU thread ~60%, RSX ~61%: NO stage is saturated -> the frame is a
+  latency chain (each stage waits for another), which is why speeding up job 203 by 17% or the RSX side
+  further did not move the FPS (~16.5).
+- PS3_FTRACE job spans: spu_task_launch_check emits a PS3_FT_SPU_BUSY span per WWS job run (pc in the job
+  code buffer, LS >= 0x4000), who = 100 + spu_id, a = resident job module. spu_id repeats across SPURS
+  instances, so rows can merge -- use the module id.
+- BENCH CAVEAT: some runs drift into Jarvis' launch/flight (an extra X press while waiting for the level
+  mark): verts drop from ~21M to ~4-11M per 20 frames and FPS reads 25-31. Always check `verts`.
+
+## The frame chain, read off the timeline (23 Oct, evening) -- user goal: a STABLE 30 FPS in game
+- Timeline rows now distinct: policy-module runs as `spu 10*(instance+1)+lane` (MainSpurs 10-12,
+  SecondSpurs 20-21, ThirdSpurs 30), job runs as `spu 1000+thread%1000` painted with the job module's
+  last digit (203 -> '3', 205 -> '5', ...). bench_ft7 (~58 ms frame):
+  * SecondSpurs (2 lanes) runs job 203 CONTINUOUSLY, all frame: a background geometry job, NOT what the
+    main thread waits for.
+  * MainSpurs (3 lanes) runs a batch `8 5 5 5 2 0` (jobs 208/205/202/200) for ~18-20 ms at the start
+    of the frame; the main thread's ~15 ms usleep poll (func_001B8924) waits for exactly that batch.
+  * then the main thread works ~25 ms and the RSX drains in parallel.
+- On the MainSpurs workers the SPU runtime/dispatch cost ~= all the job code (21.5% vs ~27%):
+  spu_task_launch_check 7.4% (prologue, /GS cookie, TLS ring write), spu_drain_call 3.7%.
+  -> inline fast paths in spu_context.h: spu_task_launch_check_fast (full check only when a debug switch
+  or PS3_FTRACE is on -- g_spu_tlc_slow --, a host-depth step outside a PM, a branch to LS 0, or the PM
+  flow trace's ctx; t_recent/spu_recent_pcs now only filled on that path, SPU_RECENT_PCS=1 forces it)
+  and spu_drain_call_fast (macro over spu_drain_call outside spu_drain.c, SPU_DRAIN_IMPL; nothing pending
+  and back at the return pc -> just drain_ret_pc = 0). No measurable FPS change (15.7-16.6).
+- SPURS_EXTRA_SPUS now also raises maxContention by the added lanes; MainSpurs:3 (6 lanes) is SLOWER
+  (14-15 FPS: more contention on the shared atomics/lock lines). Not a lever.
+- Status vs the goal: ~16 FPS standing in the tutorial (~60 ms frames), ~30 in flight. A stable 30 needs
+  the whole chain ~2x shorter: the MainSpurs batch (~19 ms; job code + dispatch), the main thread's own
+  ~25 ms of lifted PPU code, and the RSX drain behind it. Each fix so far shaves 1-2 ms -> invisible in
+  the noise. The real levers are structural: (1) the SPU lift's call/return model (every brsl is a host
+  call + drain; every cross-function branch a trampoline bounce) -> direct calls/returns where the target
+  is static; (2) the PPU lift's generated code (main thread ~25 ms/frame, flat profile).
+
+## SPU call model + async vertex fetch (23 Oct, evening): ~17-18 FPS standing (frame median 55.9 ms)
+- `work\ft_main.py <trace> [tid]`: per-frame blocked time of one PPU thread by kind/call site (frames =
+  FLIP_REQ spans). Use it instead of FPS to judge a change (the bench is noisy and drifts).
+- Direct same-image transfers (work\spu_directxfer.py, musttail + interrupt-pending fallback) applied to ALL
+  11 job modules (originals in work\jobs_orig\). The MainSpurs job batch the main thread waits for went from
+  12.6 to 2.8 ms/frame of main-thread wait (a cross-function transfer used to unwind to the caller's
+  spu_drain_call slow path); the wait moved to semaphore 2 at 0x191BDC (render thread waiting for the
+  flip, i.e. the RSX).
+- Async vertex fetch (rsx_vertex_fetch.c: rsx_vf_prepare on the walker, rsx_vf_exec on a pool of
+  RSX_VF_THREADS=3 workers, 1024-vertex chunks; RSX_VF_THREADS=0 = synchronous). rsx_fetch_sync() at every
+  point the walker makes progress guest-visible: back-end/semaphore label writes and report writes
+  (rsx_commands.c), ref publication, get publication (JUMP, SEMAPHORE_RELEASE, end of pass),
+  cellGcm_syscall_set_fifo, the FEAD flip marker, gcm_flip_request (walker side), cellGcmTickFlip, and
+  render_frame. Draws with per-vertex fallback attributes (instancing / remapped pages) or < 64 verts stay
+  synchronous. NOT compatible with RSX_ASYNC_REPLAY=1 (render_frame would sync from another thread; that
+  mode also once stuck a boot on a loading screen). vtx 0.39 -> 0.15 s/20 frames, semaphore wait
+  14.6 -> 6.4 ms/frame, 15.6 -> 16.8-18.1 FPS. Captures identical to bench_fph1 (pngdiff vs vm1 = the
+  usual 196 animated px).
+- Main thread per frame now (bench_ft9): sem 6.4 ms, Havok event queue (sc130@0x89AF60) 5.8 ms, job
+  batch usleep 3.6 ms, ~35 ms running incl. the func_004F2B04 counter spin.
+- Job 203 threads: dispatch still 27.5% (spu_indirect_branch 7.3%, spu_lookup 4.2%, spu_drain_call slow
+  path 3.0%): next = a fast path in spu_indirect_branch for a WWS job's plain branch (policy_mode, pc in the
+  job code, target found via resident_ovl).
+- bench.ps1 releases the pad (Press 0x0000 1) as soon as the level mark shows; runs still drift sometimes
+  (check verts ~21M). A "drifted" run is Jarvis LAUNCHED by a residual CROSS (bench_late1 frame_01: he has
+  landed in the street; ~5.8M verts, 31 FPS). So the standard bench scene (aiming at the slingshot, ~21M
+  verts/20 frames) is the WORST case the "30 FPS without drops" goal has to meet; post-launch views are
+  already ~25-31 FPS.
+- spu_indirect_branch: thin entry with a per-thread memo (pc, resident_ovl) -> fn for a WWS job's plain
+  branches (image 2 PM, ovl >= 200, no resident code/task, pc in 0x4000..0x3E000, no irq_saved), filled at
+  the slow path's plain dispatch; miss -> musttail into spu_indirect_branch_slow (the old body).
+  SPU_IB_NOFAST=1 disables; job debug envs disable it too. spu_lookup on the job-203 threads 4.2 -> 2.0%.
+  Capture bit-identical to bench_fph1 (pngdiff 0 px). Standing ~18 FPS (frame median 54.7 ms, ft10).
+- RSX reference publication: with REFPOLL=0 only ONE queued reference was published per drain pass, so a
+  title waiting `ref - target >= 0` (PAIN's render loop 0x191AFC; the vm_read32/ppu_rwatch_hit spin,
+  ~10% of the main thread) saw the RSX advance one fence per pass. `GCM_REF_LATEST=1` (cellGcmSys.c, end
+  of pass) publishes the newest passed reference; PAIN default in main.cpp.
+- bench.ps1: taps of 2 polls (not 6) while waiting for the level. Runs are now reproducible, and they show
+  the real shape of this tutorial start: right after the level appears the heavy view (15-19.5M verts per
+  20 frames) runs ~17.7-19.3 FPS, then the camera moves / Jarvis gets launched (bench_view1 frame_01, he is
+  in flight and correctly textured -- not pink) and FPS climbs to 29-31 as verts drop to ~5.5-7M.
+  Measure the heavy part from the first [PERF] lines after the mark (awk '/mark\] level frame/{f=1} f &&
+  /PERF/' run.err). The goal "30 FPS without drops" = these geometry-heavy views (~1M verts/frame) x1.7.
+- Heavy-view profile (bench -Seconds 3 -Prof right after the mark, bench_ph1): job-203 threads 73% busy
+  (dispatch ~23%), main 68% (still ~11% in the vm_read32/ppu_rwatch_hit ref spin = waiting for the RSX),
+  RSX 50% (first seconds include PSO compiles: wait<-vp_get_fp_pso 10%).
+  Fixes: spu_indirect_branch_slow marked noinline (clang had inlined it back, so the big prologue ran
+  before the fast path); vertex pool wakes workers only when parked (s_vf_sleeping) -- a ReleaseSemaphore
+  per draw was ~10% of the walker. Heavy phase now ~19-21 FPS (was 17.7-19.3), capture bit-identical.
+- IB memo extended to policy-module targets below 0x3000 (except 0x9C0/0x9D0/0xA70/0xA00); fill no longer
+  re-checks the lookup (the slow path's resolution is a function of (pc, ovl) under the eligibility rules).
+  Heavy phase unchanged within noise (19-21 FPS), capture bit-identical.
+- RSX_ASYNC_REPLAY=1 is now a PAIN default (main.cpp): with the RSX on the heavy views' critical path it
+  gives +~12% there (heavy phase ~22-23.5 FPS at 16-18.5M verts/20 frames, was 19-21). Compatible with the
+  async vertex fetch (rsx_fetch_sync sits in the walker-side render_frame hand-off). 4/4 boots OK with it.
+  Light views are pinned at ~31.2 FPS = the game's own 30 FPS cap (2 vblanks of our 16 ms tick).
+  Status vs "30 FPS without drops": light views locked at 30; heaviest views ~22-23; ~1.35x left.
+- Heavy view with async replay (bench_ph3): job-203 threads now the busiest (77-78%: job code 43%,
+  policy-module code 10% -- flat, no hotspot --, runtime/dispatch ~24%), main 72%, RSX 46%.
+  SPURS_IDLE_MAX=0 (no kernel back-off) is much WORSE (8-10 FPS): keep the default 4.
+- Heavy-phase timeline (PS3_FTRACE=29:3, bench_ft13): frame median 46.8 ms; main thread blocked 7.8 ms on
+  the Havok event queue (sc130@0x89AF60), 2.1 sem, 1.9 job usleep. MainSpurs workers (Havok/physics jobs)
+  spend ~7% in the DMA path; gcm_note_spu_put -> gcm_ea2io_range scanned all 512 IO mappings per SPU PUT
+  (full scan for every put outside RSX-visible memory) -> last-hit + per-1MB negative cache, invalidated
+  by s_io_gen (bumped at every mapping creation). Heavy phase 23-24.5 FPS, capture bit-identical.
+- spu_coh_notify_write[_except]: skip the walk over all reserving SPU contexts when the line is not in the
+  sticky reservation bitmap (spu_coh_is_reserved); every DMA put line went through it. No measurable change
+  (heavy 22-25 FPS), capture bit-identical. Kept.
+- NEXT for the heavy views (~23-24 FPS, need 30): the main thread's Havok wait (7.8 ms/frame, physics jobs on
+  MainSpurs whose workers are 60% idle -> latency, not throughput: look at how the physics tasks are kicked
+  and woken -- SPURS kernel pass cadence, event-queue delivery latency), then job 203 (policy-module code 10%
+  + dispatch ~20% of its threads), then the main thread's own lifted PPU code (~30 ms).
+- WHAT THE MAIN THREAD'S "HAVOK" WAIT REALLY IS: sc130 @0x89AF60 waits on event queue 4
+  (`EVT_RECV_LR=<hex lr>` in sys_event.c names the queue of a call site), fed by
+  sys_spu_thread_send_event from SPURS (source 0xFFFFFFFF53505501, lv2_register.c). During those waits
+  (3-7 ms and 19-22 ms into a heavy frame) ONLY job 203 runs (SecondSpurs): the main thread consumes job
+  203's progress events one by one. So job 203 throughput is on the critical path twice per frame.
+  Job 203 enters/leaves its code ~900 times per 4 ms per thread (calls into policy-module services), hence
+  the dispatch weight. `PS3_EVQSTAT=<n>` shows per-queue push counts (q4 ~6000 pushes over a short run).
+- spu_depth_guard_fast (spu_context.h): per-step check is just host_depth >= g_spu_depth_max (set by the
+  first full call); the recent-sites ring is only filled past the limit now. Heavy view within noise.
+- JOB 203 THREAD SHAPE (bench_ft13, job-run spans, traced so inflated): ~180k transitions/s between job code
+  (LS >= 0x4000) and policy-module code; job stretches median 0.3 us (p90 10.5 us), PM gaps median 0.8 us,
+  PM gaps = ~35% of the thread's time. JOBTRACE targets include the interrupt vector 0xA2C / 0xA60 and PM
+  routines 0x1BDC/0x1C20/0x1D20/0x2E18/0x3090: the WWS PM takes SPU interrupts (MFC tag / LR events) very
+  often, each paying a 2 KB register save + a 2 KB restore (spu_take_interrupt / spu_irq_regs_maybe_restore)
+  plus the handler. NEXT: count interrupts/s and their cause (event bit), then (a) make save/restore cheaper
+  (only registers the handler can touch? or swap pointers), (b) check whether our synchronous MFC raises
+  completion events the real SPU would coalesce.
+- `SPU_IRQ_RATE=1` (spu_drain.c, spu_take_interrupt): ~40-50k SPU interrupts/s in the level, ALL event 0x2
+  = SPU_EVENT_SN (stall-and-notify): the WWS job manager raises one per pipeline stage (load/run/store) per
+  job via barriered null DMA lists -> job 203 is a stream of very many small jobs. SPU_SN_DEFER defaults to
+  0 (no added latency). The 2x2 KB register save/restore per interrupt is only ~1%; the cost is the job
+  manager's own (lifted) code per stage per job. Only a faster lift in general (or an HLE of the WWS job
+  manager loop) can cut it.
+- MEASUREMENT NOISE: heavy-phase FPS varies +-10% run to run and with the sampled vertex count; compare at
+  equal verts or use several runs. Boots: 3/3 OK with all changes.
+- Boot reliability: 2 boots out of ~15 today stalled on the loading screen after module_start / before
+  the level PRX (one with RSX_ASYNC_REPLAY=1, one with the IB memo build; "FIFO resync (jump-park)" in
+  the failed log only); 6/6 other boots OK. Watch it.
+
+## WWS job manager analysis (work\WWS_HLE_ANALYSIS.md, subagent, code-only, ~half the layout marked guess)
+- Full native HLE: feasible but 3-5 weeks, high risk, est. only +20-30% job-203 throughput (~+5-8% FPS heavy).
+- Cheaper first, in order: (1) spu_directxfer.py on port\spu_pm\spu_recomp.c (280 trampoline bounces left in
+  the PM itself); (2) register a native function at LS 0x3FEC0 for the interrupt save/restore shim the PM
+  rebuilds per interrupt -- today it is INTERPRETED through spu_smc_microstep every time (~150 interpreted
+  instructions per interrupt, ~45k interrupts/s); (3) in mfc_submit recognise the PM's tag-0 stall-and-notify
+  null list and advance loadJobState 1->2 directly (~1 interrupt less per job; tag 3 droppable, keep tag 5).
+  Then a lifter peephole for `ila rX,next; bie/bid rX` and native versions of hot services 0x3090/0x2A10.
+- The queue-4 event sender is NOT the PM nor job 203 (no send-event there): still to identify.
+
+## WWS fixes 1-3 applied (23 Oct, night): interrupts ~25k/s -> ~2-7k/s, heavy views UNCHANGED (~22-25 FPS)
+- (1) work\spu_directxfer.py on port\spu_pm\spu_recomp.c: 280 PM transfers made direct (original in
+  work\jobs_orig\spu_pm.c). (2) spu_channels.c: decoded-block cache in front of spu_smc_microstep for the
+  generated save/restore shim (runs of stqa/lqa ending in bi; bytes re-checked with memcmp; off with
+  SPU_SMC_NOCACHE=1). (3) spu_dma.h mfc_run_list: the PM null list (LS 0x14F0, image 2, policy mode) on tag 0
+  sets loadJobState 1->2 directly (quadword of 2s, as PM:0x24C0) and tag 3 is dropped, instead of parking
+  + SN event 0x2 (off with SPU_WWS_SN_KEEP=1). Other tags / other states keep the interrupt.
+- Results: SPU_IRQ_RATE ~3.5-14k per 2 s (was ~45-52k/s). Heavy phase w13a/w13d: 24.5/23.8/23.7 and
+  22.3/24.5/24.3 FPS at 15-19.6M verts (w12 before fix 3: 24.0/25.2/24.4). Captures 0 px / 152 px (animated)
+  vs bench_fph1. 11/12 boots reach the level (one loading-screen stall, same rate as before: 2/15).
+- WHY NO GAIN (bench_ft14, PS3_FTRACE=30:3, frame median 41.9 ms): main thread blocked per frame 8.1 ms on
+  q4 (sc130@0x89AF60, ~22 waits/frame, mean 362 us), 1.7 sem 2, 1.6 usleep@0x89A0B0, 1.4 job-list usleep
+  @0x1B8948, 1.0 usleep@0x19F2EC; plus ~2 ms spinning on the RSX ref (vm_read32 + ppu_rwatch_hit = the
+  0x191AFC loop, not real work). During the q4 waits the two job-203 threads are 78% inside JOB CODE and the
+  PM runs 92% of the time (work\ft_q4.py <trace>): the interrupts were not on the critical path,
+  job 203's own computation is. Profile (bench_prof14): job-203 threads job code 44%, runtime/dispatch
+  19-20%, PM 7-9%; main thread flat (top lifted function 3.2%), ~25 ms of own work per frame.
+- usleep is precise below 1 ms (QPC spin + SwitchToThread, sys_timer.c): the usleep waits are real waits.
+- work\prof_top.py <prof> <map> <tid> [n]: top symbols of one thread.
+- So 30 FPS standing (33 ms) needs BOTH: job 203 ~2x faster (q4 + job-list waits ~9.5 ms -> ~5) AND the
+  main thread's lifted PPU code ~15-20% faster (no hotspot: per-access cost of vm_read/write_inl --
+  span compare, inject+0x2008 compare, coherency bitmap per store, ctx->gpr reloads since clang-cl has no
+  strict aliasing). Options: PPU lifter register caching (locals for GPRs within a function, write-back
+  at calls/exits) = general gain for every PPU thread, also needed for the Steam Deck; SSA lift / HLE of
+  job 203's hot functions (0x10900, 0x10660, 0x11458, 0x5758, 0x4E4C).
+
+## PPU register cache + cheaper inline stores (23 Oct, night): main-thread PPU code -20% per frame
+- `ps3recomp\tools\ppu_regcache.py` (also `ppu_lifter.py --regcache`): per lifted function, ctx->gpr[N],
+  ctx->cr, ctx->xer, ctx->ctr become C locals (_gN, _crl, _xerl, _ctrl), loaded at entry; a forward
+  "written since last sync" dataflow over the function's lines (labels/gotos/returns) stores back only
+  what may be dirty before each statement that hands ctx out (lifted call + DRAIN_TRAMPOLINE,
+  ps3_indirect_call, lv2_syscall, ps3_hle_call, the CTR switch, mtfsf/mtfsb) and before every return;
+  everything used is reloaded after a call (clang drops dead reloads). Any other `ctx` use = function
+  kept as is (only 4754 register-less stubs in PAIN; 26531 converted). Applied to work\recompiled
+  (originals in work\recompiled_orig; re-run `ppu_regcache.py --dir work\recompiled_orig work\recompiled`
+  after a relift, or relift with --regcache). Alone: main-thread PPU code ~25.8 -> ~24.3 ms/frame.
+- Inline store check (ppu_lifter.py template + work\recompiled\ppu_recomp.h): one span compare + one bit
+  of the reservation bitmap, now exported as g_spu_coh_bitmap[] (link-time address). Dropped from the fast
+  path: the gcm ref word compare (only its READ is hooked), the g_barrier_sync_watch window (SPU_ATOM_EA
+  now zeroes g_vm_st_span instead, so every store goes out of line while it is armed), g_spu_coh_armed
+  (the bitmap is all zero until the first reservation).
+- Results (bench_prof16 vs prof14): main thread PPU code ~25.8 -> ~20.5 ms/frame, thread busy 70% -> 62%.
+  Heavy phase 24.8/25.9/24.1 FPS at 18.6/16.7/14.4M verts (before 22.3-24.5 at similar counts): small FPS
+  gain, because the main thread now WAITS more: bench_ft16 frame median 40.0 ms, blocked 16.9 ms/frame
+  (q4 = job 203 7.9 ms, sem 2 = render-thread hand-off 4.4 ms (was 1.7), job-list usleep 2.0 ms).
+  Captures 0 px vs bench_fph1 (rc1, rc2); 9/9 autorun boots + 1 title/menu boot OK.
+- Critical path now: job 203 (SPU, ~75% busy in job code during the q4 waits) and the render thread
+  (guest thread 17, semaphore 2), then the main thread's own ~23 ms.
+
+## Job 203 code (23 Oct, night): FP helpers ~-9% of its job-code time; promotion to locals is a LOSS
+- Per-op cost now (spu_opcost, bench_prof19): shufb 19%, ls_read128 18%, fma 9% (was 12.5), ls_write128
+  5.6%, selb 4%, fa 2.8%, fcgt 2.7%; cflts gone from the top (was 2.8% at 3 samples per site).
+- spu_helpers.h (SPU_FAST_FLOAT): (1) the cold exact path is now spu__ff_exact_v, __vectorcall on __m128i,
+  __attribute__((const)): with u128 in/out the Win64 ABI went through memory and clang merged fast and slow
+  results through a stack slot = a store + reload on every fast fa/fm/fma. (2) spu_cflts: when 2^scale is a
+  normal float, x*2^scale (exact; DAZ zeroes denormals) + cvttps2dq, positive overflow lanes (float bits
+  > 0x4EFFFFFF: >= 2^31, Inf, exponent-255 "NaN") flipped 0x80000000 -> 0x7FFFFFFF; 4 ops instead of the
+  256-bit double path. work\tests\test_spu_ff.c extended with cflts (10 scales incl. 0/46/255): 5M x 7 ops,
+  0 diff. Hot function 0x10900: 8880 -> 7536 bytes.
+- Job-203 job code per frame (samples% / FPS): 1.82-1.85 -> 1.68-1.69 (~-9%). Heavy views ~23.5-25 FPS,
+  i.e. within noise: the main thread's q4 waits shrink less than the job code (PM + dispatch ~26% of the
+  thread are unchanged). Capture 0 px vs bench_fph1.
+- Tried and reverted:
+  * work\spu_regpromote.py on all of job 203: job code 1.82 -> 2.08 per frame (+14%, WORSE); on the hot
+    barrier-free loops only (new 3rd arg: function list 00010900,00010660,00005758): 0x10900 8.6% -> 11.0%
+    of the thread, 0x10660 3.3 -> 4.6% (WORSE). u128 locals spill worse than ctx->gpr memory.
+  * Job modules indexing ctx->ls_store directly (provably not aliasing ctx->gpr; no ls pointer load):
+    LS stores became `vmovdqu x, 0x800(ctx,addr)` but no measurable change; clang still does not keep
+    SPU registers in host registers across the loop (mixed u128 / _u32[0] accesses block promotion).
+  * SPURS_EXTRA_SPUS=SecondSpurs:1 (3rd job-203 lane): 21.5-25.9 FPS, no gain (each q4 wait is a short
+    batch: latency of the job code, not lane count).
+- One new failure in ~26 boots since the PPU regcache/store-check change (bench_prof20 first attempt):
+  "[ppu] FATAL: stuck calling 0xEE2CE046" on guest thread 2 during level load (garbage function pointer,
+  never seen in the 289 earlier runs). Not reproduced since (25 OK). Suspects: PPU regcache, the
+  simplified inline store check, or the (now reverted) ls_store change. Watch for it; if it recurs, A/B
+  with work\recompiled_orig.
+- What is left for job 203 is structural: shufb + LS load/store byte swaps (~42% of its code) come from
+  storing LS big-endian and registers word-swapped; the dispatch/PM part (~26% of the thread) from the WWS
+  call model. A further 2x needs either an LS layout in register byte order (runtime-wide change: DMA,
+  channels, every LS accessor) or a native reimplementation of the geometry job.
+
+## Job 203 native kernels + who really sets the frame (23 Oct, night)
+- work\JOB203_ANALYSIS.md (subagent, static analysis of the original image work\jobmods3\..., disassembly
+  via spu_disasm.py): job 203 = **Edge Geometry** (decompress, blend shapes, skinning, cull + compact,
+  compress, ring/atomic output allocation, RSX command holes) driven by a PAIN-specific command-list
+  interpreter (0x5648, 45 opcodes). ~2800 jobs per frame (~73k/s), ~4.4 KB PUT each.
+- port\spu_jobs2\j203_native.c (+ work\j203_hooks.py, which rebuilds the job source from
+  work\jobs_orig\e11b00_directxfer.c; added to PAIN_JOBMOD_SOURCES in port\CMakeLists.txt):
+  * loop fast-forward hooks (all iterations but the last done natively, the lifted body runs the last one,
+    so the registers it leaves are exact): 0x7D9C identity remap table, 0x4E4C main's state clear;
+  * whole-kernel hooks for leaves called from GCC code (only r0/r1/r3/r80-r127 visible to the caller):
+    0x11300 F32 stream writer (net effect = copy 4*ncomp bytes per vertex through the u16 remap),
+    0xBCC0 index expansion (tri -> i0,i1,i2,i0, ceil(n/8) groups);
+  * 0x5758 interpreter operand fetch: r82/r83 = two 16-byte reads instead of 16 lqx/rotqby/shufb, used
+    only while r85..r108 equal a set already confirmed against the literal ops.
+  * NOT done: 0xBD40 (F32 gather): in the common case (xyz, stride 12) the phases whose components fit in
+    one source quadword pad the 4th float from STALE registers of the previous phase (kernel kept lifted).
+  * SPU_J203_NATIVE=0 disables; SPU_J203_AB=<n> runs every n-th call also with the literal SPU ops on two
+    context clones (kernels: the lifted kernel itself, driven until it returns to r0) and compares GPRs +
+    the whole LS. ~135k checks, 0 mismatch. Captures identical (0 B / 222 B animated vs bench_fph1).
+- Effect: job-203 threads 61% -> 48% busy, job code 37% -> 26% of the thread. Heavy-view FPS UNCHANGED
+  (cmp_on/cmp_off 2x each: 22-28 FPS both; ftc_on/off timelines 32.6 / 31.7 ms median). The main thread's
+  q4 + job-list waits shrank (7.9+2.0 -> 6.6+0.1 ms) but its semaphore-2 wait grew by as much (4.4 -> 8.6).
+  Kept anyway (less CPU, Steam Deck), default on.
+- WHO FEEDS QUEUE 4 (SPU_EVT_STATS=1, lv2_register.c spu_deliver_user_event): a SPURS TASK on MainSpurs,
+  image 269686199 (generated_spu\spu_01315b73...), pc 0xC760: a GETLLAR/PUTLLC update of a queue line
+  followed by r81 x send_event (0x24318) = the SPU side of a SPURS/LF queue the PPU pops from (port 0,
+  ~500 events/s = the ~20 main-thread waits per frame). Its code costs ~0 samples: a relay. The main
+  thread wakes ~6 us (median) after a job-203 span ends; waits are 100 us-1 ms (median 230 us).
+- Render thread (guest 17 "sdu_graphics_loop") shows no syscall spans and no PPU-code samples: it waits
+  through something PS3_FTRACE does not trace (HLE lwcond/lwmutex/event-flag path, guess).
+- Conclusion: the frame is a chain of short synchronisations (main <-> relay task <-> job 203 <-> render
+  thread), not job-203 throughput. NEXT: trace the remaining waits (HLE waits of thread 17, the relay
+  task's input, SPURS kernel/task wake latency) to get the real critical path before optimising further.
+  Main thread's own work ~21 ms/frame (busy 58%) is the other half.
+- Also: mfc_for() caches the engine in spu_context (mfc_eng_cache/gen): 1.36% -> 0.67% of a job thread.
+
+## The vblank beat was the hidden frame stretcher (24 Oct): heavy frames 47.3 -> 41.7 ms
+- PS3_FTRACE extended (ps3_ftrace.h): kind 15 HLE import >= MIN_US (who=tid, a=NID, b=lr);
+  16 SIGNAL instants (wake-ups: post/set/send/signal/unlock syscalls, HLE imports named like that,
+  SPU user events who=0x10000|spu, a=queue, b=LS pc); 17 OBJ (a = syscall<<24 | lr, b = object id
+  r3, at the end of traced waits/signals and of EVERY sema-wait/mutex-lock acquire); 18 GCM_CB
+  (vblank=1/flip=2 handler delivered, who = guest tid of the pumping thread, b = vblank count).
+  New scripts: work\ft_chain.py (who wakes whom, signal->wake latency), ft_frame.py (one frame's
+  waits vs job-row occupancy), ft_frames.py (heavy-frame mean split: main run / q4 / sem2 / other),
+  ft_obj.py (object ids of a wait site and their signallers).
+- Queue 4 (main @0x89AF60, ~25 waits/frame): ended by the SPURS task pc 0xC760 with ~10 us latency;
+  during those waits SecondSpurs' 2 lanes are 100% busy (job code ~80%, PM/dispatch ~20%) -> job 203
+  THROUGHPUT, ~8 ms/frame. The render thread (17) is idle all window -- not on the path.
+- SEMAPHORE 2 IS THE GAME'S 30 FPS LIMITER: posted by the VBLANK HANDLER (opd 0xBC1DD8 -> 0x198A50:
+  count++, post when count >= interval(obj+4)+1 = 2; also flags count>2 = a missed frame), taken and
+  count reset to 0 by func_001988B0 (render submit, main thread, lr 0x191BDC). So frames are paced
+  to >= 2 handler CALLS since the last frame start.
+- Bug: the vblank ticks came from port\main.cpp frame_clock, the same thread as the FIFO drain (and on
+  a GetTickCount64 16 ms grid). A drain of several to ~30 ms held the beat back, the missed ticks then
+  fired in a burst, and GCM_PENDING is ONE bit -> a burst = ONE handler call (trace: count #1925 ->
+  #1930 delivered as a single call 40 ms later). The main thread waited ~9 ms/heavy frame for vblanks
+  that had already happened.
+- !! OPEN: with VBLANK_THREAD=1 the TITLE -> MENU -> LEVEL path breaks (bench -Menu: main menu reached,
+  level module never starts within ~170 s; same run with VBLANK_THREAD=0 starts it). Autorun boots fine
+  (3/3). So VBLANK_THREAD is now OPT-IN (default off); s_vblank_owed stays on (the passing -Menu run
+  had it). Suspects: menu logic/pad timing vs exact 59.94 Hz or the time-critical thread, or the menu
+  waiting on something delivered by the old frame_clock vblank (flip/vblank ordering). Diagnose with a
+  -Menu run + PS3_FTRACE, then make it default again.
+- Fix: (1) port\main.cpp vblank_clock thread (VBLANK_THREAD=1 enables), 59.94 Hz on a high-resolution
+  waitable timer, time-critical priority; frame_clock keeps the flip ticks/present/drain.
+  (2) cellGcmSys.c s_vblank_owed: every tick is delivered as its own handler call (max 8 per pump;
+  GCM_VBLANK_COALESCE=1 = old behaviour). Also GCM_FLIP_IMMEDIATE=1 (off): complete a flip as soon as
+  the drain reaches it (cellGcmTickFlipIfReached at the 1 ms cadence) -- no measurable effect alone.
+- Result (ft24 -> vb1, heavy frames >= 36 ms): frame 47.3 -> 41.7 ms, sem2 wait 9.0 -> 3.6 ms (and 0
+  in most heavy frames now). Heavy-phase FPS 21-23 -> 23-25 at 18-20M verts. Light views now cap at
+  29.97 FPS (true 59.94/2; before 31.25 from the 16 ms ticks). Capture 0 px vs bench_fph1.
+- WHY EARLIER SPEED-UPS WERE INVISIBLE: with the late beat, a frame snapped to the next delivered
+  vblank pair; shaving 40 -> 36 ms changed nothing. Now a heavy frame = its real work, so every ms
+  counts. What is left in a heavy frame (vb1): main thread's own run ~26 ms, q4 (job 203 throughput)
+  ~8 ms, other waits ~4 ms (usleep @0x89A0B0 job-list poll, @0x19F2EC) -> need ~8 ms off for 30 FPS.
+
+## Vblank delivery, measurement method, stack fast path (24 Oct, evening 2)
+- The bench -Menu failures were NOT the vblank thread: VBLANK_THREAD=0 fails the same way (screenshots,
+  work\shot.ps1: the game sits on "APPUIE SUR LA TOUCHE START" after 'LOAD complete', START presses are
+  read but ignored). bench.ps1 now sends one more START after the save loads and holds START/CROSS
+  12 polls; still fails -> the -Menu driver is broken, the game is fine with autorun. VBLANK_THREAD is
+  back ON by default. The menu path itself is untested this session.
+- VBLANK_DELIVER (default on, port\main.cpp vblank_clock): the vblank thread runs ppu_gcm_pump() itself
+  right after the tick (ppu_guest_call supports host threads; the pump serializes). Without it, a light
+  frame's 2nd vblank reached the handler 5-7 ms late whenever the main thread slept on the limiter (only
+  the mixer/timer threads pumped) -> 35-40% of light frames took 37-40 ms instead of 33.3.
+  A/B is noisy; level-anchored runs show fewer missed frames with it.
+- PS3_FTRACE=L<s>:<secs>:<path>: window starts <s> after the "[mark] level frame" line (ps3_ft_mark in
+  rsx_d3d12_backend.c) -> runs compare (two identical runs: 35.3/35.8 ms mean frame, 60/64 frames
+  > 34 ms of ~225). Use `-Seconds 12` with `L2:8`. ft_frames.py now cuts frames at the main thread's
+  semaphore-2 acquires (the game's frame start); it prints "frames > 34 ms" = missed 30 FPS.
+- PS3_FT_REF_WAIT (kind 19) + work\ft_refwait.py: the main thread spins on the GCM ref register
+  (func_0019199C 0x191AFC, no sleep) until the RSX catches up; the lifted loop now calls
+  pain_ref_wait() (port\main.cpp, hand edit in work\recompiled\ppu_recomp_002.cpp). ~2 ms/frame on
+  average but 15-17 ms in the heaviest frames: THOSE are RSX-drain bound (frame_clock thread).
+- SPURS_EXTRA_SPUS=SecondSpurs:1 re-tested with level-anchored traces: no gain (q4 10.5 vs 9.8 ms).
+  The single global lock-line spinlock (spu_coherency.c) is ~0.5% of the job threads: not it either.
+- The game's code is partly -O0 style (args stored to the stack and reloaded; func_0092A3F8 = a u16 max,
+  3% of the main thread). work\ppu_stackfast.py rewrote the 903k r1-relative vm_read/vm_write of
+  work\recompiled to vm_stk_r*/w* (ppu_recomp.h: plain memcpy+bswap, no range test, no SPU coherency
+  bitmap probe; PPU_NO_STACK_DIRECT reverts). The regcache-only sources are in work\recompiled_rc.
+  Main-thread run -5..-9% on comparable runs; capture 126 px (animation) vs bench_fph1.
+- RSX FIFO fast path (cellGcmSys.c, GCM_FIFO_FAST, default on; =0 old loop, =2 no bulk VP path): the
+  frame_clock thread spent ~56% of its busy time decoding the FIFO (gcm_rsx_process_fifo_unlocked 15.7%
+  + rsx_process_method 14.9% of samples, bench_prof27). GCM_METHOD_HIST: the stream is dominated by
+  NV4097_SET_TRANSFORM_PROGRAM (0x0B80..0x0BFC, a vertex program upload with nearly every draw, ~4M
+  words/s) + DRAW_INDEX_ARRAY/BEGIN_END (~3000 draws/frame). Subchannel-0 runs now read the words
+  straight from guest memory (one gcm_io2ea per run, contiguity checked) and skip the per-word
+  diagnostic hooks while none is armed; VP runs go to rsx_vp_words() (rsx_commands.c) in one call
+  instead of walking rsx_process_method's if-chain. GET_REPORT body factored into gcm_get_report().
+  Level-anchored runs: frames > 34 ms 60/64 -> 48/49 (of ~190-226), main run 20.2 -> ~17.7 ms mean.
+  Capture: ~400 px vs the old loop, ALL on the animated characters (pose/phase; scenery identical,
+  work\pngdiffshow.py side-by-side) -- timing, not rendering. The few heaviest frames still show 20-30 ms
+  of ref spin (RSX-bound).
+- Profile (bench_prof26): main thread 52% PPU code, flat (top function 3%); job-203 threads 63% busy:
+  job code 33%, SPU runtime/dispatch 18%, PM 8% -> ~40% overhead on top of the job code; culling
+  kernels 0x10900+0x10660 = 39% of the job code.
+
+## Third session (night 24 -> 25 Oct): heavy standing view 24.5 -> ~27.5-28 FPS, everything else at 30
+- work\ppu_fpfast.py: the -O0 functions copy r1 to r31 (`_g31 = _g1 | _g1;`) and address their frame
+  through r31; 8273 such accesses in 345 functions -> vm_stk_*. Rule per function: one setup, other r31
+  writes only ctx reloads / epilogue restores, rewrite after the setup and not between a restore and the
+  next label, skip if a goto before the setup targets a label after it.
+- ThinLTO (port/CMakeLists.txt PAIN_PPU_LTO, ON; /mllvm:-import-instr-limit=400, -inline-threshold=600,
+  /lldltocache): main-thread work -25% in the level-anchored window. Full build ~3-4 min, relink with a
+  warm cache seconds. NOTE the lld .map of an LTO link misattributes some samples (hot code shows under a
+  neighbouring symbol): profile a -DPAIN_PPU_LTO=OFF build to aim precisely.
+- RSX_SHADER_CACHE (rsx_d3d12_backend.c rsx_d3dcompile_cached, #define D3DCompile): D3DCompile output on
+  disk (work\shadercache, FNV-1a of HLSL + entry/target/flags). Each PSO miss (decompile + D3DCompile on
+  the replay thread) held the RSX drain 30-40 ms: the "everybody idle" 45-75 ms stalls (ft_stalls.py)
+  were these. Warm cache: 109 load-time misses in 0.18 s instead of 1.88 s, none in game.
+- MEASUREMENT TRAP: bench.ps1 taps CROSS through the loading screen; a tap landing as the level appears
+  fires the slingshot and the window measures Jarvis' flight (verts 22M -> 6-12M per 20 frames). The
+  "3 missed frames" runs before the shader cache were partly flight. With the warm cache the level shows
+  earlier and the window lands in the standing heavy view (22M verts): THAT is the reference now.
+- Heavy view (standing): frame 38.6 ms (main run 27, q4 6.6, usleeps 5) -> with SPURS_EXTRA_SPUS=
+  SecondSpurs:1 (now a PAIN default in main.cpp) 35.1-35.5 ms (main run 22.3, q4 7.1, usleeps 4.3, no
+  ref spin). The two job-203 lanes were 90% busy there; a 4th lane = 3 lanes (the job chain runs 3 PMs at
+  once). During q4 waits the 3 lanes are 100% busy (job code 81%, PM 19%): job-203 throughput.
+- pain_thread_place (main.cpp, PAIN_PLACE): ideal processors on distinct physical cores for main PPU,
+  SecondSpurs lanes, frame_clock, replay, MainSpurs lanes. No measurable gain; runs look less scattered.
+- Native helpers (work\pain_natives.py): func_0092A3F8 = min of two u16 (not max), func_004F2B04 = handle
+  check `v <= min(p->u16[0x12], p->u16[0x14..0x1E])` with p = *(u32*)(obj+4) + sync, func_0092A480 =
+  wrapper (assert obj, then the check). ~345k checks per frame from the loop in func_004F3C28 (frame loop
+  -> func_0018FBE4 -> 004F3C28). Native versions: no measurable change -> memory bound, keep for clarity.
+- SPURS_IDLE_MAX=0 re-tested: much worse (idle PMs spin, 60-80 ms frames).
+- pain_prof.cpp: unwind after ResumeThread (a thread suspended inside exception dispatch holds the
+  function-table lock; the profiler hung on it and never wrote prof.txt). bench.ps1: -Exe <path>, waits
+  60 s for '[prof] wrote'.
+- New tools: ft_stalls.py (long ref spins + who was busy), ft_refwait.py, shot_at_level.ps1 (screen shot
+  N s after the level appears), pngdiffshow.py (side-by-side + diff mask), pain_natives.py, ppu_fpfast.py.
+
+## Fourth session (25 Oct): job-203 kernel loops native (exact), SPURS task thread pool -> heavy 35.2 -> 34.1 ms
+- Kernel 0x10440 (Edge cull) native at the LOOP level (port\spu_jobs2\j203_native.c l10660_nat/l10900_nat,
+  hooks inserted by work\j203_hooks.py): the lifted setup still computes the matrix columns/masks, the
+  native loops read them from the registers and use the same spu_helpers ops lane-wise (SoA, 4 vertices
+  / 4 triangles per group). Decoded with new tools: work\spu_live.py (register liveness over the
+  disassembly), work\spu_slice.py (expression trees across pipeline stages), work\spu_emu.py (byte-exact
+  SPU interpreter, symbolic labels for lane mapping). k10440.dis = the kernel's disassembly.
+  * transform: record = [rw*c3 - 1/64, c2*rw - 1/64, (-|cw| > c1), (c1 > |cw|)], cw/c1/c2/c3 = fma chains,
+    rw = fma(e, 1-e*cw, e), e = fi(cw, frest(|cw|)). 4-stage pipeline: the first 4 iterations store garbage
+    64 B at r8 + 2*N16 (past the output) -- not reproduced, never read.
+  * cull A: edges/eps/cross, bbox via fcgt/selb, cflts(172) sample test, byte flags via the r32/r40/r28/r7
+    patterns. EVERY lane (kept or not, padding lanes too) is stored at the next free slot as a merged
+    quadword (even slot [T, acc] then acc=T; odd [acc, T]; acc starts as triangle 0) -- this IS observable:
+    the compaction tail's vertex-marking pass reads the quadword holding slot `kept`. r24/r41 advance on
+    ALL four lanes (the tail reads them). Reproduced exactly.
+  * SPU_J203_AB=<n> now also runs both loop hooks: rest of the kernel on two clones, lifted vs native,
+    compares r0/r1/r3/r80+ and the whole LS minus the transform's warm-up garbage: 214k checks, 0 diff.
+  * Effect: the two loops 20% -> 9.5% of the job-203 threads (2x). Heavy-view frame UNCHANGED.
+- WHAT Q4 REALLY WAITS FOR: not job 203. Event queue 4 is fed by the Havok SPURS TASK (image 269686199,
+  MainSpurs taskset), which processes the Havok jobs the main thread pushes (func_0089AA7C loop). The
+  runtime ran each task dispatch on a NEW host thread (spu_workload.c CreateThread, 256 MB stack, detached).
+  SPU_TASK_POOL (default on): persistent pool workers, a dispatch wakes an idle worker or creates one when
+  none is idle (same concurrency, no starvation). q4 7.2 -> 6.2 ms, heavy frame 35.2 -> 34.1, missed frames
+  ~165 -> ~100 of 234. Each Havok task then runs ~2.3 ms of real (lifted) work; its busy time is ~37% SPU
+  runtime: spu_task_launch_check took the slow path on every step for taskset tasks (host_depth outside a
+  PM) -> inline pre-filter on the registered stack-reset pcs (g_spu_stack_reset_pc): q4 6.2 -> 6.1.
+- Tried, measured, reverted/off: SPURS_EXTRA_SPUS=SecondSpurs:2/3 (4/5 lanes now really run after the
+  SPURS_EXTRA_PRIO fix -- extra lanes borrow a guest lane's priority -- but no gain); SPURS_LR_KICK=1 (a PPU
+  store breaking an SPU reservation resets every SPURS back-off and wakes the coordinators: ThirdSpurs
+  then polls 6x per wait, frame 35 -> 42 ms); ThirdSpurs was a red herring (runs in only 19% of q4 waits).
+- Measurement: work\bench_heavy.ps1 -Name x [-Runs 2] [-Env @{}] keeps only runs that stay in the heavy
+  standing view (verts > 20M on PERF lines 2-4; a CROSS tap at level start fires the slingshot).
+- Profile tip: SPU sources are not in the ThinLTO set, so job/task symbols are reliable in the LTO build;
+  only lifted PPU functions can be misattributed. port\build_nolto = a non-LTO build for PPU profiling.
+
+## ROADMAP (user, 23 Oct)
+1. 30 FPS WITHOUT DROPS in game (heaviest views first; WWS job manager analysis in work\WWS_HLE_ANALYSIS.md).
+2. Then the texture/rendering issues (pink Jarvis, white artifacts on debris/rooftops), plus an INTERNAL
+   RESOLUTION SCALE (user wants it, RPCS3-style: render 1440p/4K, downsample to the window): scale the
+   offscreen RTs and per-zeta depth buffers, viewports/scissors and RT-to-texture copies; watch the effects
+   that assume native pixel sizes (shadow-map sampling, the depth read back as Y16_X16 in the final pass,
+   blur/post kernels with texel-size constants, point-sampled screen-space reads). Keep a per-RT opt-out.
+3. General optimisation pass BEFORE any 60 FPS work, with a STEAM DECK target (Zen 2, 4C/8T @ 2.4-3.5 GHz,
+   AVX2 OK; SteamOS runs the Windows build through Proton, D3D12 -> vkd3d-proton). Our thread count
+   (6 SPU workers + PPU threads + RSX walker + 3 vertex workers + D3D replay) exceeds its 8 threads, and the
+   heavy views are ~22-24 FPS on a 5700X3D -> needs roughly 2-3x less CPU per frame. Also check
+   RSX_VF_THREADS / worker counts scale down with the core count.
+4. Later: 60 FPS -- either a real unlock (flip interval 1 + fixing the game's 30 Hz timestep, needs ~2x
+   more emulation speed) or frame interpolation (driver AFMF / Lossless Scaling to evaluate, then FSR3
+   frame interpolation in the D3D12 backend; no game motion vectors -> optical flow or camera-matrix
+   reconstruction).
+
+## Diagnostics cheat sheet (env vars)
+`PAIN_PEEK="addr,len,secs;addr,len"`, `PAIN_CORO_LOG=1`, `PAIN_FP_WHITE=1`, `PAIN_FP_EXPR=<hlsl>`, `RSX_CAP=frame:count:stride`,
+`CELLMARK_DUMP*`, `PS3_HLE_TOP=10`, `HLE_BT_EVERY=n`, `SPU_DMATRACE=<image id>`, `SPU_ATOM_EA=<hex>`, `SPU_MBOXTRACE=1`,
+`SPU_PCSAMPLE=<s>`, `PAD_FILE=work\pad.txt` (+ `work\live.ps1`, `work\run_tutorial.ps1`).
+Also visible: title/menu background (2560x720 surface at 0x790000) is black in the port but drawn in RPCS3.
+- SPU_TASK_LS_CACHE (default on, spu_workload.c): a non-persistent task dispatch copies a cached template LS (zeroed + ELF loaded on first dispatch) instead of calloc + ELF load: q4 6.1 -> 6.0 ms, missed frames ~100 -> 90-93 of 234, frame 34.0 ms.
+- Taskset exit lock (spu_workload.c ts_lock): SRW lock instead of the Exchange/Sleep(0) spin. Neutral (34.0-34.3 ms).
+- **POISON-DMA scan gated** (spu_dma.h, `SPU_POISON_DMA=1` re-arms it): a leftover detector scanned EVERY SPU PUT
+  payload word by word for 0xC708C708 -- 53% of mfc_do_transfer samples on the job-203 lanes (vertex output PUTs).
+  A/B on the same exe, alternating: 40.2/38.7 ms off vs 40.7/40.5 ms on (~1 ms). Absolute numbers are polluted:
+  Le Comptoir (Electron, D:\LeComptoir) was running during these runs (~1.75 cores + GPU) and every config sat at
+  ~39-41 ms (main run 26-28 ms instead of 22). Re-measured on an idle machine: off 34.2/33.8 ms (114/83 missed),
+  on 34.0/34.1 ms (108/112) -> NO frame gain (the 1 ms was load noise). Kept off: less SPU-lane CPU, no effect.
+- Where the heavy frame's "other" goes (ft trace, kind 2 = usleep): poll loops on the main thread, lr 0x1B8948
+  (func_001B8924 `while (!func_004F3B00(obj+0x1F04)) usleep(80)`, 2.1 ms/frame), 0x89A0B0 (1.55), 0x19F2EC (1.0);
+  all end when job-203 work ends. func_0092A480 (the native handle check, 345k calls) is still 15% of the main
+  thread = the spin form of the same wait. So ~16 ms of the 34 ms frame is the main thread waiting on SPU work
+  (job 203 + Havok q4); the job-203 lanes are ~70% busy on average, 100% during the waits.
+- Job-203 lane split (PAIN_PROF_DEPTH=6, work stage = callee of func_00005758): kernel 9E98 10% (native loops),
+  DMA stages 85FC/84A8 8.7% (memcpy + lockline lock + coh notify on PUTs), 9FC8 5.3% (157F8/15420), BB40 4.5%
+  (12C58), 6418 4.2% (k11300), B778 3.9% (BE20), PM calls 4%. Runtime: spu_indirect_branch 2.6% (45% on the TLS
+  memo-table load), mfc ~6%, wrch/rdch 2.4%. No single hotspot left: next gains are 1% each.
+- 60 FPS test (`VBLANK_HZ=119.88`, port/main.cpp, default stays 59.94): the limiter then posts semaphore 2 at
+  ~60 Hz and the light (flight) view runs 57-60 FPS -- but the game LOGIC runs 2x fast (seen on screen by the
+  user). The game steps per frame: a real 60 is not possible this way -> frame interpolation (HANDOFF §2).
