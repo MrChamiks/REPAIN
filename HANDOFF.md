@@ -27,9 +27,8 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 1. **30 FPS en jeu sans chute**, même dans les vues les plus lourdes. **C'est la tâche en cours.** Les vues
    légères sont déjà bloquées à ~31 FPS par le cap 30 FPS du jeu lui-même.
 2. Rendu : **couleurs, Jarvis rose, artefacts blancs, ciel et fond du menu corrigés le 25 oct.** (fin de
-   `NOTES.md` : normales CMP, profondeur lue en Y16_X16, fond papier en DXT1). Restent : l'acné des ombres
-   sur quelques façades, puis une **résolution interne augmentée** (1440p/4K puis réduction) avec un **menu
-   de réglages en superposition** (demande de l'utilisateur).
+   `NOTES.md` : normales CMP, profondeur lue en Y16_X16, fond papier en DXT1). **Résolution interne ×1–×4 et
+   menu de réglages F1 faits le 25 oct.** (fin de `NOTES.md`). Reste : l'acné des ombres sur quelques façades.
 3. Puis une **optimisation générale avec le Steam Deck pour cible** (Zen 2, 4C/8T) : il faut environ 2 à 3 fois
    moins de CPU par frame.
 4. Plus tard, **60 FPS** : par **interpolation d'images** (testé le 25 oct. : `VBLANK_HZ=119.88` donne
