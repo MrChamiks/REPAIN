@@ -26,13 +26,14 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 ## 2. Feuille de route fixée par l'utilisateur
 1. **30 FPS en jeu sans chute**, même dans les vues les plus lourdes. **C'est la tâche en cours.** Les vues
    légères sont déjà bloquées à ~31 FPS par le cap 30 FPS du jeu lui-même.
-2. Ensuite, les **problèmes de textures** et une **résolution interne augmentée** façon RPCS3 (1440p/4K puis
-   réduction) :
-   - le personnage Jarvis apparaît rose ;
-   - des artefacts blancs sur les débris et les bords de toits.
+2. Rendu : **couleurs, Jarvis rose, artefacts blancs, ciel et fond du menu corrigés le 25 oct.** (fin de
+   `NOTES.md` : normales CMP, profondeur lue en Y16_X16, fond papier en DXT1). Restent : l'acné des ombres
+   sur quelques façades, puis une **résolution interne augmentée** (1440p/4K puis réduction) avec un **menu
+   de réglages en superposition** (demande de l'utilisateur).
 3. Puis une **optimisation générale avec le Steam Deck pour cible** (Zen 2, 4C/8T) : il faut environ 2 à 3 fois
    moins de CPU par frame.
-4. Plus tard, **60 FPS** : vrai déblocage, ou interpolation d'images (AFMF / FSR3).
+4. Plus tard, **60 FPS** : par **interpolation d'images** (testé le 25 oct. : `VBLANK_HZ=119.88` donne
+   57–60 FPS mais la logique du jeu va 2× trop vite, il avance d'un pas par image).
 
 L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
 
