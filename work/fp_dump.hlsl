@@ -193,9 +193,9 @@ Texture2D   rsx_tex13 : register(t13);
 TextureCube rsx_tex14 : register(t14);
 Texture2D   rsx_tex15 : register(t15);
 SamplerState rsx_samp[16] : register(s0);
-float _rsx_shadow_cmp0(float reference, float depth) { return (float)(reference >= depth); }
+float _rsx_shadow_cmp0(float reference, float depth) { return (float)(depth >= reference); }
 float4 _rsx_shadow0(float3 coordinate) {
-    float reference = saturate(coordinate.z);
+    float reference = floor(saturate(coordinate.z) * 16777215.0) / 16777215.0 - 0.001;
     uint width, height; rsx_tex0.GetDimensions(width, height);
     float2 size = float2(width, height);
     float2 uv = coordinate.xy;
@@ -6974,9 +6974,9 @@ Texture2D   rsx_tex13 : register(t13);
 TextureCube rsx_tex14 : register(t14);
 Texture2D   rsx_tex15 : register(t15);
 SamplerState rsx_samp[16] : register(s0);
-float _rsx_shadow_cmp0(float reference, float depth) { return (float)(reference >= depth); }
+float _rsx_shadow_cmp0(float reference, float depth) { return (float)(depth >= reference); }
 float4 _rsx_shadow0(float3 coordinate) {
-    float reference = saturate(coordinate.z);
+    float reference = floor(saturate(coordinate.z) * 16777215.0) / 16777215.0 - 0.001;
     uint width, height; rsx_tex0.GetDimensions(width, height);
     float2 size = float2(width, height);
     float2 uv = coordinate.xy;
@@ -7890,206 +7890,6 @@ float4 main(PSInput input) : SV_TARGET {
       cc0.x = _v.x;
     }
     if (any(cc0.xxxx != (float4)0)) discard;
-    float4 _o = h[0];
-    return (_o == _o) ? _o : (float4)0;
-}
-
-/* fp_addr=0x02E6C801 vmoff=0xC2E6C800 raw: 9E 82 17 00 C8 01 1C 9D C8 00 00 01 C8 00 3F E1 3E 80 01 40 C8 01 1C 9D C8 00 00 01 C8 00 3F E1 */
-struct PSInput {
-    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;
-    float4 fog : FOG;
-    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;
-    float4 tc4:TEXCOORD4; float4 tc5:TEXCOORD5; float4 tc6:TEXCOORD6; float4 tc7:TEXCOORD7;
-};
-Texture2D   rsx_tex0 : register(t0);
-Texture2D   rsx_tex1 : register(t1);
-TextureCube rsx_tex2 : register(t2);
-Texture2D   rsx_tex3 : register(t3);
-Texture2D   rsx_tex4 : register(t4);
-Texture2D   rsx_tex5 : register(t5);
-Texture2D   rsx_tex6 : register(t6);
-TextureCube rsx_tex7 : register(t7);
-TextureCube rsx_tex8 : register(t8);
-Texture2D   rsx_tex9 : register(t9);
-Texture2D   rsx_tex10 : register(t10);
-Texture2D   rsx_tex11 : register(t11);
-Texture2D   rsx_tex12 : register(t12);
-Texture2D   rsx_tex13 : register(t13);
-TextureCube rsx_tex14 : register(t14);
-Texture2D   rsx_tex15 : register(t15);
-SamplerState rsx_samp[16] : register(s0);
-float4 main(PSInput input) : SV_TARGET {
-    float4 r[48]; float4 h[48];
-    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }
-    float4 cc0 = (float4)0; float4 cc1 = (float4)0;
-    { float4 _v = (float4)(rsx_tex0.Sample(rsx_samp[0], ((input.tc0).xyzw).xy)); h[1].xyzw = _v.xyzw; }
-    { float4 _v = (float4)((saturate(input.col0)).xyzw); h[0].xyzw = _v.xyzw; }
-    { float4 _v = (float4)(((h[1]).xyzw) * ((h[0]).xyzw)); h[0].xyzw = _v.xyzw; }
-    { float4 _v = (float4)((float4)(((h[1]).wwww) <  ((float4(0.0010004,0,0,0)).xxxx)));
-      cc0.x = _v.x;
-    }
-    if (any(cc0.xxxx != (float4)0)) discard;
-    float4 _o = h[0];
-    return (_o == _o) ? _o : (float4)0;
-}
-
-/* fp_addr=0x02E6C801 vmoff=0xC2E6C800 raw: 9E 82 17 00 C8 01 1C 9D C8 00 00 01 C8 00 3F E1 3E 80 01 40 C8 01 1C 9D C8 00 00 01 C8 00 3F E1 */
-struct PSInput {
-    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;
-    float4 fog : FOG;
-    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;
-    float4 tc4:TEXCOORD4; float4 tc5:TEXCOORD5; float4 tc6:TEXCOORD6; float4 tc7:TEXCOORD7;
-};
-Texture2D   rsx_tex0 : register(t0);
-Texture2D   rsx_tex1 : register(t1);
-TextureCube rsx_tex2 : register(t2);
-Texture2D   rsx_tex3 : register(t3);
-Texture2D   rsx_tex4 : register(t4);
-Texture2D   rsx_tex5 : register(t5);
-Texture2D   rsx_tex6 : register(t6);
-TextureCube rsx_tex7 : register(t7);
-TextureCube rsx_tex8 : register(t8);
-Texture2D   rsx_tex9 : register(t9);
-Texture2D   rsx_tex10 : register(t10);
-Texture2D   rsx_tex11 : register(t11);
-Texture2D   rsx_tex12 : register(t12);
-Texture2D   rsx_tex13 : register(t13);
-TextureCube rsx_tex14 : register(t14);
-Texture2D   rsx_tex15 : register(t15);
-SamplerState rsx_samp[16] : register(s0);
-float4 main(PSInput input) : SV_TARGET {
-    float4 r[48]; float4 h[48];
-    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }
-    float4 cc0 = (float4)0; float4 cc1 = (float4)0;
-    { float4 _v = (float4)(rsx_tex0.Sample(rsx_samp[0], ((input.tc0).xyzw).xy)); h[1].xyzw = _v.xyzw; }
-    { float4 _v = (float4)((saturate(input.col0)).xyzw); h[0].xyzw = _v.xyzw; }
-    { float4 _v = (float4)(((h[1]).xyzw) * ((h[0]).xyzw)); h[0].xyzw = _v.xyzw; }
-    { float4 _v = (float4)((float4)(((h[1]).wwww) <  ((float4(0.0010004,0,0,0)).xxxx)));
-      cc0.x = _v.x;
-    }
-    if (any(cc0.xxxx != (float4)0)) discard;
-    float4 _o = h[0];
-    return (_o == _o) ? _o : (float4)0;
-}
-
-/* fp_addr=0x0D815001 vmoff=0xCD815000 raw: C6 00 3A 00 02 01 1C 9E FE 01 50 01 C8 00 BF E1 10 00 01 00 00 00 1C 9C C8 00 00 01 C8 00 00 01 */
-struct PSInput {
-    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;
-    float4 fog : FOG;
-    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;
-    float4 tc4:TEXCOORD4; float4 tc5:TEXCOORD5; float4 tc6:TEXCOORD6; float4 tc7:TEXCOORD7;
-};
-#ifdef RSX_FRAGCOORD_W_IS_RCP
-#define _rsx_inv_w(p) ((p).w)
-#else
-#define _rsx_inv_w(p) (1.0 / (p).w)
-#endif
-Texture2D   rsx_tex0 : register(t0);
-Texture2D   rsx_tex1 : register(t1);
-TextureCube rsx_tex2 : register(t2);
-TextureCube rsx_tex3 : register(t3);
-Texture2D   rsx_tex4 : register(t4);
-Texture2D   rsx_tex5 : register(t5);
-Texture2D   rsx_tex6 : register(t6);
-TextureCube rsx_tex7 : register(t7);
-TextureCube rsx_tex8 : register(t8);
-Texture2D   rsx_tex9 : register(t9);
-Texture2D   rsx_tex10 : register(t10);
-Texture2D   rsx_tex11 : register(t11);
-Texture2D   rsx_tex12 : register(t12);
-Texture2D   rsx_tex13 : register(t13);
-TextureCube rsx_tex14 : register(t14);
-Texture2D   rsx_tex15 : register(t15);
-SamplerState rsx_samp[16] : register(s0);
-float4 main(PSInput input) : SV_TARGET {
-    float4 r[48]; float4 h[48];
-    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }
-    float4 cc0 = (float4)0; float4 cc1 = (float4)0;
-    { float4 _v = (float4)((-(((input.tc2 * _rsx_inv_w(input.position))).yxxx)) / (((input.tc2 * _rsx_inv_w(input.position))).wwww).x) / 2.0; r[0].xy = _v.xy; }
-    { float4 _v = (float4)((r[0]).xxxx); r[0].w = _v.w; }
-    { float4 _v = (float4)(-((r[0]).yyyy)); r[0].z = _v.z; }
-    { float4 _v = (float4)((input.tc1).xyzw); h[0].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[0]).xyzw) + ((float4(0.5,0,0,0)).xxxx)); r[0].zw = _v.zw; }
-    { float4 _v = (float4)(rsx_tex0.Sample(rsx_samp[0], ((r[0]).zwzz).xy)); r[1].x = _v.x; }
-    { float4 _v = (float4)(dot(((h[0]).xyzw).xyz, ((input.tc3).xyzw).xyz)); h[1].z = _v.z; }
-    { float4 _v = (float4)(((h[1]).zzzz) * ((float4(10,0,0,0)).xxxx)); _v = saturate(_v); h[0].x = _v.x; }
-    { float4 _v = (float4)(min(((r[1]).xxxx), ((h[0]).xxxx))); h[1].w = _v.w; }
-    { float4 _v = (float4)(max(((h[1]).zzzz), ((float4(0,0,0,0)).xxxx))); r[1].x = _v.x; }
-    { float4 _v = (float4)(rsx_tex2.Sample(rsx_samp[2], (-((input.tc1).xyzw)).xyz)); r[0].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[1]).xxxx) * ((h[1]).xyzw)); r[0].w = _v.w; }
-    { float4 _v = (float4)(((r[0]).wwww) * ((float4(0.867493,0.777161,0.506531,0)).xyzw) + ((r[0]).xyzw)); r[0].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[0]).xyzw) + ((float4(0.0626831,0.103333,0,0)).xxyy)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(rsx_tex1.Sample(rsx_samp[1], ((input.tc0).xyzw).xy)); r[0].xyzw = _v.xyzw; }
-    { float4 _v = (float4)(((r[0]).xyzw) * ((r[1]).xyzw)); h[0].xyz = _v.xyz; }
-    { float4 _v = (float4)((r[0]).xyzw); h[0].w = _v.w; }
-    float4 _o = h[0];
-    return (_o == _o) ? _o : (float4)0;
-}
-
-/* fp_addr=0x0D817801 vmoff=0xCD817800 raw: 06 04 3A 01 02 01 1C 9E FE 01 50 01 C8 00 BF E1 04 06 01 00 00 08 1C 9C C8 00 00 01 C8 00 00 01 */
-struct PSInput {
-    float4 position : SV_POSITION; float4 col0 : COLOR0; float4 col1 : COLOR1;
-    float4 fog : FOG;
-    float4 tc0:TEXCOORD0; float4 tc1:TEXCOORD1; float4 tc2:TEXCOORD2; float4 tc3:TEXCOORD3;
-    float4 tc4:TEXCOORD4; float4 tc5:TEXCOORD5; float4 tc6:TEXCOORD6; float4 tc7:TEXCOORD7;
-};
-#ifdef RSX_FRAGCOORD_W_IS_RCP
-#define _rsx_inv_w(p) ((p).w)
-#else
-#define _rsx_inv_w(p) (1.0 / (p).w)
-#endif
-Texture2D   rsx_tex0 : register(t0);
-Texture2D   rsx_tex1 : register(t1);
-TextureCube rsx_tex2 : register(t2);
-Texture2D   rsx_tex3 : register(t3);
-Texture2D   rsx_tex4 : register(t4);
-Texture2D   rsx_tex5 : register(t5);
-Texture2D   rsx_tex6 : register(t6);
-TextureCube rsx_tex7 : register(t7);
-TextureCube rsx_tex8 : register(t8);
-Texture2D   rsx_tex9 : register(t9);
-Texture2D   rsx_tex10 : register(t10);
-Texture2D   rsx_tex11 : register(t11);
-Texture2D   rsx_tex12 : register(t12);
-Texture2D   rsx_tex13 : register(t13);
-TextureCube rsx_tex14 : register(t14);
-Texture2D   rsx_tex15 : register(t15);
-SamplerState rsx_samp[16] : register(s0);
-float4 main(PSInput input) : SV_TARGET {
-    float4 r[48]; float4 h[48];
-    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }
-    float4 cc0 = (float4)0; float4 cc1 = (float4)0;
-    { float4 _v = (float4)((-(((input.tc4 * _rsx_inv_w(input.position))).yxxx)) / (((input.tc4 * _rsx_inv_w(input.position))).wwww).x) / 2.0; r[2].xy = _v.xy; }
-    { float4 _v = (float4)((r[2]).xxxx); r[3].y = _v.y; }
-    { float4 _v = (float4)(rsx_tex1.Sample(rsx_samp[1], ((input.tc0).xyzw).xy)); r[0].yzw = _v.yzw; }
-    { float4 _v = (float4)(((r[0]).wywy) + ((float4(-0.5,0,0,0)).xxxx)) * 2.0; h[1].zw = _v.zw; }
-    { float4 _v = (float4)(-((r[2]).yyyy)); r[3].x = _v.x; }
-    { float4 _v = (float4)((-((h[1]).zzzz)) * ((h[1]).zzzz) + ((float4(1,0,0,0)).xxxx)); r[2].w = _v.w; }
-    { float4 _v = (float4)(((h[1]).wwww) * ((input.tc5).xyzw)); h[0].xyz = _v.xyz; }
-    { float4 _v = (float4)(((h[1]).zzzz) * ((input.tc2).xyzw) + (-((h[0]).xyzw))); h[3].xyz = _v.xyz; }
-    { float4 _v = (float4)((-((h[1]).xyzw)) * ((h[1]).xyzw) + ((r[2]).xyzw)); r[0].w = _v.w; }
-    { float4 _v = (float4)((input.tc1).xyzw); h[2].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[3]).xyzw) + ((float4(0.5,0,0,0)).xxxx)); r[2].xy = _v.xy; }
-    { float4 _v = (float4)((input.tc6).xyzw); h[0].xyz = _v.xyz; }
-    { float4 _v = (float4)(dot(((h[2]).xyzw).xyz, ((h[0]).xyzw).xyz)); h[3].w = _v.w; }
-    { float4 _v = (float4)(rsqrt(abs(((r[0]).wwww).x))); h[5].x = _v.x; }
-    { float4 _v = (float4)(((h[3]).xyzw) * ((float4(10,0,0,0)).xxxx)); _v = saturate(_v); h[0].w = _v.w; }
-    { float4 _v = (float4)(((h[2]).xyzw) / ((h[5]).xyzw).x); h[2].xyz = _v.xyz; }
-    { float4 _v = (float4)(((h[3]).xyzw) + ((h[2]).xyzw)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(rsx_tex0.Sample(rsx_samp[0], ((r[2]).xyzw).xy)); r[2].x = _v.x; }
-    { float4 _v = (float4)(float4(normalize(((r[1]).xyzw).xyz), 1.0)); h[2].xyz = _v.xyz; }
-    { float4 _v = (float4)(dot(((h[2]).xyzw).xyz, ((h[0]).xyzw).xyz)); h[2].w = _v.w; }
-    { float4 _v = (float4)(min(((r[2]).xxxx), ((h[0]).xyzw))); h[3].w = _v.w; }
-    { float4 _v = (float4)(rsx_tex3.Sample(rsx_samp[3], ((input.tc7).xyzw).xy)); r[2].xyz = _v.xyz; }
-    { float4 _v = (float4)(max(((h[2]).xyzw), ((float4(0,0,0,0)).xxxx))); r[2].w = _v.w; }
-    { float4 _v = (float4)(rsx_tex2.Sample(rsx_samp[2], (-((h[2]).xyzw)).xyz)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[1]).xyzw) * ((r[2]).xyzw)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[2]).xyzw) * ((h[3]).xyzw)); r[1].w = _v.w; }
-    { float4 _v = (float4)(((r[1]).wwww) * ((float4(0.867493,0.777161,0.506531,0)).xyzw) + ((r[1]).xyzw)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[1]).xyzw) + ((float4(0.0626831,0.103333,0,0)).xxyy)); r[2].xyz = _v.xyz; }
-    { float4 _v = (float4)(rsx_tex4.Sample(rsx_samp[4], ((input.tc0).xyzw).xy)); r[1].xyz = _v.xyz; }
-    { float4 _v = (float4)(((r[2]).xyzw) * ((r[1]).xyzw)); h[0].xyz = _v.xyz; }
-    { float4 _v = (float4)((r[0]).zzzz); h[0].w = _v.w; }
     float4 _o = h[0];
     return (_o == _o) ? _o : (float4)0;
 }

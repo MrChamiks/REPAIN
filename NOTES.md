@@ -944,3 +944,22 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
     source was replaced by the frame copy. PAIN's title/menu paper is a 1280x720 DXT1 (LN) at 0xC3B9B800
     (dumped with PAIN_DUMP and decoded: intact). DXT formats are now never substituted. Levels never hit the
     substitution (0 [SCREENTEX] lines in a level run).
+
+## Colours / lighting (25 Oct, afternoon) -- in-game image now matches the console reference
+- **CMP vertex normals** (rsx_vertex_fetch.c): CELL_GCM_VERTEX_CMP (type 6, one BE word: x/y signed 11 bits,
+  z signed 10) was not decoded -- read as a float it gave NaN/huge normals. PAIN's buildings carry their
+  normals that way (a4, size 1): N.L collapsed, every wall was lit by the ambient term only = dark,
+  brown, flat "cel shading" look, and the WHITE ARTIFACTS on the ground (rubble) were the same NaNs.
+  Decoded in both the per-vertex and the batch fetch (x,y /1023, z /511, w 1). The PINK JARVIS is gone too.
+- **Sky fogged beige** (final pass fp 0x02E66001): it linearises depth from the zeta read as Y16_X16 (0x95)
+  and fogs from 150 to 2650 units. On RSX that format over D24S8 gives X = the LOW halfword (depth's low
+  byte + stencil) which never exceeds 0xFF00 -> the console never shows that fog; our R24 view gave the
+  real depth (sky 1.0 -> 66% fog). The 0x95 zeta view now has X = 0, Y = depth (`ZTEX_Y16X16_RAW=1` reverts).
+- Shadow mask (0xF10000, fp 0x02E42001): GEQUAL compare + PCF, RSX_SHADOW_EPS 1e-3 still leaves acne
+  streaks on some facades (0.05 removes most); hidden in the final image now that N.L works. Open.
+- sRGB output bit (SET_SHADER_PACKER, cmask 0x100) is set on EVERY draw, menu included, and the menu
+  matches the reference unencoded -> leave SRGB_OUT off (=1 washes everything out, double encoding).
+- Tools: `PAIN_FP_EXPR=ID` (flat colour per fragment program + [FPID] log; work\..\fpid.py-style lookup),
+  `PAIN_FP_EXPR=<expr>` with `FP_TEX_FP=<fp>` (expr <= ~200 chars; textures are rsx_texN in most programs),
+  rsxcap CLEAR lines now carry z=/s=, `work\menu_shot.ps1`, PAIN_DUMP + a DXT1 decoder for textures.
+- Perf after these fixes NOT re-measured on an idle machine (Le Comptoir was running: 36.8 ms, polluted).
