@@ -474,6 +474,10 @@ int main(int argc, char** argv)
      * were ~90% busy and the RSX waited on their output -- 38 -> 35 ms frames. A
      * fourth lane measured the same. SPURS_EXTRA_SPUS=none disables it. */
     if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1");
+    /* PS3_BDVD_OVERLAY (opt-in only): the official title updates' data merged over the
+     * disc. NOT usable with the disc EBOOT (03.43): the updates' Configurations are a
+     * newer format it misreads (it asked for edats named after localized strings and
+     * listed a single theme). Their content needs the 07.60 EBOOT lifted. */
     /* Game language from the F1 overlay (lang= in repain_settings.ini: 0 = the
      * system's, then the languages PAIN ships). cellSysutil reads PS3_LANG. */
     {

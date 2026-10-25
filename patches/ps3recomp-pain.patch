@@ -8060,6 +8060,32 @@ index e8baa92..74345eb 100644
  
      return CELL_OK;
  }
+diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
+index f076ef8..6c026e3 100644
+--- a/runtime/syscalls/sys_fs.c
++++ b/runtime/syscalls/sys_fs.c
+@@ -96,6 +96,21 @@ extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
+ void ps3_vfs_ps3game_fallback(char* path, size_t cap)
+ {
+     struct stat st;
++    /* PS3_BDVD_OVERLAY=<host dir>: files there replace the disc's USRDIR files
++     * of the same relative path (a title update's data merged over a disc that
++     * still runs its own EBOOT). Checked first, files only. */
++    if (path && *path) {
++        static const char* ov = (const char*)1;
++        if (ov == (const char*)1) { ov = getenv("PS3_BDVD_OVERLAY"); if (ov && !*ov) ov = NULL; }
++        const char* u = ov ? strstr(path, "/PS3_GAME/USRDIR/") : NULL;
++        if (u) {
++            char alt[1024];
++            if (snprintf(alt, sizeof alt, "%s/%s", ov, u + 17) < (int)sizeof alt) {
++                fs_normalize_sep(alt);
++                if (stat(alt, &st) == 0 && !(st.st_mode & S_IFDIR)) { snprintf(path, cap, "%s", alt); return; }
++            }
++        }
++    }
+     if (!path || !*path || stat(path, &st) == 0)
+         return;
+     /* An HDD game (a PSN title, CATEGORY "HG") boots from /dev_hdd0/game/<id>/,
 diff --git a/runtime/syscalls/sys_semaphore.c b/runtime/syscalls/sys_semaphore.c
 index a05eeec..bbac7c2 100644
 --- a/runtime/syscalls/sys_semaphore.c
