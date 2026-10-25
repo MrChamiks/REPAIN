@@ -979,3 +979,21 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   the scene). Items: internal resolution (saved, next start), vsync (live), FPS counter (live). Keys go to
   the overlay while it is open (`g_pad_keyboard_blocked` in cellPad.c); Esc closes it instead of quitting.
 - `work\postkey.ps1 -Keys F1,DOWN,...` posts keys to the bench instance's window (by class + live.pid, no focus).
+
+## Frame interpolation (25 Oct, night) -- F1 "Interpolation 60 FPS" (setting interp=, PAIN_INTERP=0/1)
+- rsx_d3d12_backend.c (s_fi): per real frame N, the backbuffer is copied to FI_CUR (N-1 kept in FI_PREV),
+  compute passes build luma pyramids (1/4, 1/8, 1/16), symmetric block matching coarse to fine (motion AT THE
+  MIDPOINT: prev(x - v/2) ~ cur(x + v/2), +-7 px at 1/16 with 5x5 windows, then +-2 refinements seeded by the
+  best of 5 coarser vectors), a 3x3 median, and a full-res synthesis that picks per pixel the best of the 9
+  neighbouring cell vectors or zero (3x3 colour error) -> the midpoint is presented, then N (fi_present_real,
+  second command-list submission on the next buffer). Overlay drawn on both. Only frames with >= 500 draws
+  (PAIN_FI_MIN_DRAWS): loading screens/menus/UI are not interpolated.
+- Pacing: sync interval round(refresh/60) on both presents (120 Hz -> 2). With 2 swap buffers and DXGI's
+  default 3-frame latency each Present blocked a vblank interval and the replay dropped to 17-24 real
+  frames/s; now FRAME_COUNT 4 + FRAME_LATENCY_WAITABLE swap chain + SetMaximumFrameLatency(4): Present 0.2 ms,
+  replay cycle 33-35 ms = the game's own rate (PAIN_FI_TIMING=1 prints the split). Adds ~1 frame of latency.
+- The F1 FPS counter counts presents; it reads low while rsxcap captures (they stall the frame).
+- Quality: standing view clean; flight (fast camera) much better with per-pixel selection; residual errors on
+  thin text in motion and at screen borders (content entering the frame). PAIN_FI_INTERVAL=n (diagnostic).
+- Seen 3x early on (before the min-draws gate): the loading screen lock-up (LWM-BLOCK tid=1 owner=4) and a
+  replay stop after the level appeared; 8 runs since without either. Watch for it.
