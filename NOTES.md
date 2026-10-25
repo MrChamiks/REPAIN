@@ -1017,3 +1017,12 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   Bicubic final reads (PAIN_FI_P 14th value = 1) not better on that metric; default bilinear. `PAIN_FI_P` tunes.
 - The loading-screen lock-up happened once with interpolation never active (0 [FI] lines): it is the known
   intermittent bug, not interpolation.
+- Main menu "Online" entry: FrontEnd.uid (custom binary UI) -- 0x0050xxxx = reference into a table at 0x11b9c
+  (offsets of strings AND nodes); MainMenuItems (node 0x9c44, type 0xa) and items (type 0xb, 0x174 bytes each,
+  SinglePlayer 0xa394 .. Jukebox 0xac4c). Item +0x158 = next item, +0x168 = position. Unlinking Online + shifting
+  positions changed the item->action mapping (START went to "Initialisation de réseau") but not the drawn list;
+  the 8 at 0x9dac is not a child count. Not removed; original restored (work\FrontEnd.uid.orig = backup).
+- DLC PAIN0SKIAREA0001 (UP9000-NPUA80073): `work\pkg_extract.py` (AES-CTR, public PS3 pkg key) -- the 100 KB pkg
+  holds only licence tokens: edats/SkiArea.EDAT, SkiAreaFreePlay.EDAT, SkiAreaFreePlayFWE.EDAT,
+  FWExplosivesPAINful.EDAT (real NPD EDATs, need the .rap). No SkiArea data on the disc, in CacheData.pak or in the
+  EBOOT: the theme's files (Themes/SkiArea/...) come from the separate content pkg. Files in work\dlc (not versioned).
