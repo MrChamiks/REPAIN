@@ -1026,3 +1026,42 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   holds only licence tokens: edats/SkiArea.EDAT, SkiAreaFreePlay.EDAT, SkiAreaFreePlayFWE.EDAT,
   FWExplosivesPAINful.EDAT (real NPD EDATs, need the .rap). No SkiArea data on the disc, in CacheData.pak or in the
   EBOOT: the theme's files (Themes/SkiArea/...) come from the separate content pkg. Files in work\dlc (not versioned).
+
+## 07.60 title update: decryption and gap to the disc build (25 Oct, late night)
+Goal: run the last official update (07.60) instead of the disc's 03.43 -- the only way to the update themes
+(Museum, PAINball, PlatLabs, Axe, SkiArea, MoveModes) and the update data (game\update_off\USRDIR, merged by
+work\update_merge.py), which the 03.43 EBOOT misreads (theme list shrinks to PAINLABOS).
+
+Decryption (no licence needed -- everything is NPDRM license type 3, content EP9000-BCES00548_00-PAIN000100000000):
+- EBOOT: `tools\rpcs3\rpcs3.exe --no-gui --decrypt <EBOOT.BIN>` (free klic) -> `game\EBOOT_0760.ELF`.
+- LevelScript.sprx: encrypted with the game's own klicensee, which the EBOOT hands to sceNpDrmIsAvailable.
+  `work\find_klic.py` finds it in the decrypted EBOOT by checking every 16-byte value against the module's NPD
+  dev_hash (CMAC(klic ^ NP_OMAC_KEY_2, npd[0:0x60])): C0A3B3641C2AD1EF23153A48A3E12FE7 (file offset 0x75000c).
+  `work\decrypt_update_prx.py work/updates/x0760 game/prx760 <klic>` runs RPCS3 once per module (--decrypt takes
+  one path; it asks for the KLIC on stdin) -> `game\prx760\<Theme>__<Mode>__<Level>.prx`, 159 modules, 34 MB
+  (disc: 91). The DLC themes' scripts (SkiArea...) are in the update too; only their EDAT tokens are licensed.
+
+Gap 03.43 -> 07.60 (`work\match_funcs.py`, branch/TOC/lis immediates masked):
+- Different build: SDK 2.50 -> 3.40, entry 0xbb7a20 -> 0x72b880, .text 9.5 MB -> 6.0 MB (same -O0 style: r31
+  frame accesses ~2 % of words in both), data 0xb80000 -> 0x700000. Every address changes.
+- Only 33 % of the 03.43 functions (15 % of its code) reappear with an identical masked body: it is a fresh lift,
+  not a patch of work\recompiled. The ppu_loader finds 9705 functions (03.43: 25505) -- check its discovery
+  before trusting that count.
+- Imports 418 -> 447: new cellCamera, libgem (Move), cellSysutilAvconfExt, sceNpCommerce2 (+2), cellNetCtl (+4),
+  libad_core/libad_async/libad_billboard_util (in-game ads: no module in ps3recomp, need stubs that fail cleanly);
+  cellResc dropped. cellGem/cellCamera/cellNetCtl/sceNpCommerce exist in ps3recomp\libs (coverage unchecked).
+- SPU job modules embedded in the EBOOT (work\find_jobmods.py): 11 each, 6 identical (incl. 3b6e4ed16a69 = job 203
+  with its j203_native.c fast paths), 5 new -> re-lift with work\lift_pain_jobmods.py.
+- Port glue tied to 03.43 addresses, and where it lands in 07.60:
+  - func_00011810 coroutine swap (pain_coro.cpp, postlift.py) -> identical at 0x11A50;
+  - pain_natives.py helpers 0x92A3F8 / 0x4F2B04 / 0x92A480 -> identical at 0x5A8DE0 / 0x2282E4 / 0x5A8E68;
+  - jt_split.txt inline jump tables: func_0091F78C -> identical at 0x5A554C (its targets to recompute),
+    func_00056F18 changed (find again; the lifter's jump-table misses show up as unresolved branches);
+  - render-loop ref wait (func_0019199C / 0x191AFC, hand edit in ppu_recomp_002.cpp -> pain_ref_wait) and the
+    scheduler func_0023337C: changed, to find again (ref wait: the GCM ref-register spin).
+  - the runtime patch (ps3recomp-pain.patch) and the D3D12 work are address-free; the lift post-passes
+    (regcache, stackfast, fpfast) are generic tools to re-run.
+- Level scripts: the 07.60 EBOOT goes with the 07.60 scripts only (exports and configs changed), so the
+  tutorial PRX in port\prx is redone too (build_level_prx.py on game\prx760).
+Plan: lift game\EBOOT_0760.ELF into a separate tree (work\recompiled760, port target alongside the 03.43 one),
+stub libad_*, boot with PS3_BDVD_OVERLAY=../game/update_off/USRDIR, then port the address-bound pieces above.
