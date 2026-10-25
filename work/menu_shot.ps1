@@ -1,0 +1,31 @@
+# menu_shot.ps1 [-Name x] [-Env @{}] [-Cap] -- boot through the title screen to the MAIN MENU, wait, take a
+# screenshot (work\menu_<Name>\shot.png) and, with -Cap, an rsxcap of the next 2 frames (work\menu_<Name>\cap).
+# The game is killed afterwards unless -Keep.
+param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Cap, [switch]$Keep, [int]$Settle = 8)
+$work = 'D:\PainRecomp\work'; $out = "$work\menu_$Name"
+Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $out | Out-Null
+$log = "$out\run.err"; $sout = "$out\run.out"; $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1' }
+if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CAP_DIR = "$out\cap"; New-Item -ItemType Directory -Force "$out\cap" | Out-Null }
+foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
+foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
+Remove-Item -Force 'D:\PainRecomp\game\disc\PS3_GAME\USRDIR\autorun.txt' -ErrorAction SilentlyContinue
+$p = Start-Process -FilePath 'D:\PainRecomp\port\build\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf"' `
+     -WorkingDirectory $work -RedirectStandardOutput $sout -RedirectStandardError $log -PassThru -NoNewWindow
+function Press($mask, $polls = 6) { "$mask $polls" | Set-Content -NoNewline $pad }
+try {
+    $ok = $false
+    for ($i = 0; $i -lt 120 -and -not $p.HasExited; $i++) {
+        if (Select-String -Path $sout -Pattern 'LOAD complete' -SimpleMatch -Quiet -ErrorAction SilentlyContinue) { $ok = $true; break }
+        if ($i % 3 -eq 0) { Press 0x0008 12 }
+        Start-Sleep 1
+    }
+    if (-not $ok) { 'FAILED: main menu never reached'; return }
+    Start-Sleep 4; Press 0x0008 12; Start-Sleep $Settle
+    & "$work\shot.ps1" "$out\shot.png"
+    if ($Cap) { '' | Set-Content "$out\cap\cap.go"; Start-Sleep 4 }
+    "menu shot: $out\shot.png"
+} finally {
+    foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null) }
+    if (-not $Keep -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+}

@@ -929,3 +929,14 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
 - 60 FPS test (`VBLANK_HZ=119.88`, port/main.cpp, default stays 59.94): the limiter then posts semaphore 2 at
   ~60 Hz and the light (flight) view runs 57-60 FPS -- but the game LOGIC runs 2x fast (seen on screen by the
   user). The game steps per frame: a real 60 is not possible this way -> frame interpolation (HANDOFF §2).
+- MAIN MENU (25 Oct, `work\menu_shot.ps1 -Name x -Cap`: boots without autorun to the main menu, screenshot +
+  rsxcap; the backbuffer of the capture is the reliable image, the screen grab shows whatever window is on top):
+  * padlocks on UN JOUEUR / MULTIJOUEUR / EN LIGNE / SALLE DES TROPHEES, none on PARCOURS CRASH / EXTRAS /
+    JUKEBOX = the game's own progression (fresh save: tutorial first). Save NPUA80073PAINSAVE loads and was
+    written before (23 Oct) -> should unlock once the tutorial is completed (not verified yet).
+  * the missing DLC ids the menu probes: edats/Playground1-24, Day2-12, Museum, PAINBall_2P/_NP, Mime, TheHoff,
+    SpaceMonkey, KatoSan, KennethGQ... (later PSN DLC, not on this disc); the disc's edats/*.EDAT are 16-byte
+    content-id markers (PAIN000000000000 = base game, PAINAMUSEMENTPRK, PAIN0MOVIELOT000, ...).
+  * black background: op000 resolves two 2560x720 surfaces (0x790000 ARGB + 0x1690000), the 2x-MSAA scene
+    buffers the levels also composite from -- both all zero: the menu's 3D backdrop pass is never submitted
+    (all 107 draws of the frame go to the display buffer = UI only). Cause not found yet.

@@ -15,8 +15,10 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 - **Plafonds de quota :** s'arrêter à **50 % hebdomadaire** ou à **80 % de la fenêtre de 5 h**.
   - Vérifier avec `mcp__ccd_session_mgmt__get_usage` avant les étapes lourdes : rebuild complet, benchs.
   - Au moment de la passation (25 oct., ~2 h 30) : ~39 % hebdo.
-- **Ne rien commiter.** Les modifications de ps3recomp sont sauvegardées dans `patches\ps3recomp-pain.patch`
-  (voir §3).
+- **Dépôt git (25 oct.)** : `D:\PainRecomp` est le dépôt privé https://github.com/MrChamiks/REPAIN (branche
+  `main`), avec sources, scripts, notes, données du jeu (LFS pour `CacheData.pak` et le film) et
+  `work\recompiled`. Pas `tools\` ni le checkout `ps3recomp\` : ses modifications vont toujours dans
+  `patches\ps3recomp-pain.patch` (voir §3), à régénérer avant chaque commit.
 - **Aucune installation système, pas de Docker.** Tous les outils sont portables, dans `D:\PainRecomp\tools`.
 - Ne pas confondre avec l'autre projet de l'utilisateur, « Le Comptoir », qui vit dans `D:\LeComptoir` :
   jamais rien de ce projet dans PainRecomp.
