@@ -264,3 +264,12 @@ du job 203 (voies à 70 % en moyenne, 100 % pendant les attentes) et des tâches
   - `j203_hooks.py` ;
   - `tests\test_spu_ff.c` (bit-exactitude des flottants SPU, `cflts` compris).
 - **Mémoire de session** : `C:\Users\delab\.claude\projects\D--PainRecomp\memory\` (plafonds de quota).
+
+## Prochaine étape (interpolation) — demandée par l'utilisateur
+Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec l'interpolation. Plan prévu :
+1. Mode `PAIN_FI_EVAL=1` dans rsx_d3d12_backend.c (s_fi) : garder N-2, N-1, N ; synthétiser le milieu de
+   (N-2, N) ; comparer à la vraie N-1 ; erreurs moyennes interpolation / fondu / répétition, réduction en
+   groupshared dans un RWByteAddressBuffer (blocs de descripteurs 11-13 en plus, FI_PREV2), relecture par
+   index de tampon (FRAME_COUNT buffers de readback), résumé toutes les 60 images.
+2. Rendre les paramètres réglables (rayons, fenêtres, pénalités, seuil) et les régler sur cette mesure.
+3. Pistes : bords d'écran (contenu entrant), textes fins, occlusions (choisir un côté au lieu de moyenner).
