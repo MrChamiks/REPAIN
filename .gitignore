@@ -1,8 +1,9 @@
-# Whitelist: only the port's own sources, scripts, patch and notes.
-# Never: game data (game/), toolchains (tools/), downloads, builds, traces, bench output,
-# the ps3recomp checkout (kept as patches/ps3recomp-pain.patch on top of upstream).
+# Whitelist: the port's sources, scripts, patch and notes, the game's disc files and the lifted PPU code.
+# Never: toolchains (tools/), downloads, builds, traces, bench output, the ps3recomp checkout
+# (kept as patches/ps3recomp-pain.patch on top of upstream).
 /*
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/HANDOFF.md
 !/NOTES.md
@@ -10,6 +11,10 @@
 !/patches/
 !/port/
 !/work/
+!/game/
+
+# the PS3 firmware update shipped on the disc: not game data, 256 MB
+/game/disc/PS3_UPDATE/
 
 /port/build*/
 
@@ -23,13 +28,11 @@
 !/work/autorun_tutorial.txt
 !/work/jobs_orig/
 !/work/tests/
+!/work/recompiled/
 
 __pycache__/
 *.pyc
 
-# binaries: build products, and SPU images extracted from the game
-*.exe
-*.elf
-*.bin
-*.self
-*.sprx
+# build products
+/work/**/*.exe
+/port/**/*.exe

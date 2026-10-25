@@ -1,0 +1,2 @@
+game/**/*.pak filter=lfs diff=lfs merge=lfs -text
+game/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
