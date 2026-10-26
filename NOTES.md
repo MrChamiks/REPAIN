@@ -1199,3 +1199,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   flipping frames with <= 1 draw (rsx_dbg_last_draws(), new in the backend) -> TerminateProcess(75), and
   PlayPain.cmd / PlayPain760.cmd loop on exit code 75. Validation: 24 boots, 23 reached the menu with no false
   trigger, the stuck one (run 17) exited 75. PAIN_BOOT_WATCHDOG=0 disables it.
+
+## 07.60 frame-rate audit (26 Oct, midday)
+- Gameplay (Downtown PAINdemonium, launch + flight + impacts, PERF=1, 25 s): 29.92-30.03 FPS per ~0.66 s
+  window; only two short dips (27.0, 27.8). Slow windows otherwise = boot/menus and the level load (6 FPS).
+- Heaviest start view (Hurt Falls, ~3300 draws, ~1.75M verts/frame): RSX walker ~70 % waiting on the guest
+  ("guest" in PERF), main thread ~22 % idle. Not RSX-bound, not saturated on the main thread.
+- Tried: RSX_VF_THREADS=6 -> worse (vertex time up, walker waits 17.7 -> 27.8 %); keep 3. pain_natives with
+  unchecked vm_stk_r* reads -> no change (the handle check, now LTO-inlined into func_00229408, ~11.7 % of the
+  main thread, is cache-miss bound), reverted. VP_SLOT_TRIM (input-mask prefix) and the HLSL disk cache already on.
+- Remaining dips look like first-use PSO creation / texture uploads (tex share spikes 8 -> 14 % in those windows).
