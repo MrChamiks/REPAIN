@@ -1217,3 +1217,12 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   300/300 gaps 30-37 ms, all interpolated), but the guest beat was a fixed 59.94 Hz while the panel runs at
   119.998 Hz (DWM): 0.1 % apart, the present queue slipped one refresh every ~17 s. vblank_clock now derives the
   beat from DwmGetCompositionTimingInfo (display / round(display/60): 59.999 Hz here); VBLANK_HZ still overrides.
+
+## Own DLC licences (26 Oct, afternoon)
+- `work\install_dlc.py <dir>...` (.venv python): a folder with a DLC .pkg + the .rap exported from the user's PS3 ->
+  tokens in game\update760\USRDIR\edats with <name>.EDAT.rifkey. Refuses a licence whose content ID differs from
+  the tokens' (the first Kato-San .pkg was EU, EP9000-NPEA00054, the first .rap US).
+- rap2rifkey.py fix: with a borrow pending on 0xFF RPCS3 still subtracts E2 (its `else if (kc == 0xFF)`); the
+  script kept the byte, which gave Elvira's licence a wrong key ("block 0 hash mismatch").
+- Installed and decrypting at boot: Kato-San (EU), Elvira (+ Holiday, Swimsuit), The Hoff (+ Swimsuit, Tux),
+  Ski Area. Not yet checked in the character select.

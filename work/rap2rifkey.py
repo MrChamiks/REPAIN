@@ -19,7 +19,7 @@ for _ in range(5):
         p = RAP_PBOX[i]; kc = (k[p] - o) & 0xFF; ec2 = RAP_E2[p]
         if o != 1 or kc != 0xFF:
             o = 1 if kc < ec2 else 0; k[p] = (kc - ec2) & 0xFF
-        else:
-            k[p] = kc
+        else:   # borrow pending on 0xFF: RPCS3 still subtracts (its "else if (kc == 0xFF)" branch)
+            k[p] = (kc - ec2) & 0xFF
 open(sys.argv[2], 'wb').write(bytes(k))
 print('rif key written:', sys.argv[2])
