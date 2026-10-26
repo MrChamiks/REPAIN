@@ -1226,3 +1226,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   script kept the byte, which gave Elvira's licence a wrong key ("block 0 hash mismatch").
 - Installed and decrypting at boot: Kato-San (EU), Elvira (+ Holiday, Swimsuit), The Hoff (+ Swimsuit, Tux),
   Ski Area. Not yet checked in the character select.
+- 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
+  coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
+  guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
+  build760 not relinked yet (the user's game held the exe); 03.43 build relinked.
