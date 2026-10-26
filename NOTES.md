@@ -1151,3 +1151,18 @@ filled yet at that point -- which resolved to <vfs root>/CacheFlags and missed. 
 device-less absolute path that misses at the root is retried under PS3_GAME/USRDIR (then overlay / writes dir).
 Now: "All blu-ray files are cached", no dialog, nothing rewritten. Also cellFsUnlink is real for the writable
 places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc tree / overlay under /dev_bdvd.
+
+## Intermittent boot: renderer never leaves the network-init screen (26 Oct, ~04:30) -- open
+- `work\boot_stress.ps1 [-Ver 0760|0343] [-Runs n] [-Secs s] [-Env @{..}]`: boots n times (START every 3 s
+  after 20 s) and prints each run's window title at s seconds; `{out}` in an Env value = that run's dir
+  (e.g. PAIN_PROF='44:5:{out}\prof.txt'); with RSX_CAP=go:2:1 + RSX_CAP_DIR={out}\cap it captures a stuck run.
+- Rate on 07.60 with defaults: 2 / 36 boots stuck at "draws: 1", 39.4 FPS (= the "Initialisation De Reseau"
+  screen's own cadence) while the game logic runs on: trophies, save load and menus advance (same stdout as a
+  good boot, set-diff of the logs is empty apart from SPURS worker counts). Thread states identical to a good boot
+  (profile); the main thread runs its vblank-semaphore frame loop. So the RSX keeps showing the loading-screen
+  command stream and never the front end's draws: suspect the hand-over of the FIFO / command buffer from the
+  loading-screen renderer to the main one.
+- GCM_KICK_WAIT=0: 0 / 20 stuck -- not significant at ~6 % (0.94^20 = 0.32); the walker also wakes every 1 ms
+  without a kick, so a lost kick cannot block forever. Next: an RSX capture of a stuck boot (none caught yet in
+  12 armed runs), or log FIFO get/put/jump/call around the network-init -> front-end switch.
+- Workaround for players: restart the game if the network-init screen stays black.

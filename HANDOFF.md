@@ -273,3 +273,13 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
    index de tampon (FRAME_COUNT buffers de readback), résumé toutes les 60 images.
 2. Rendre les paramètres réglables (rayons, fenêtres, pénalités, seuil) et les régler sur cette mesure.
 3. Pistes : bords d'écran (contenu entrant), textes fins, occlusions (choisir un côté au lieu de moyenner).
+
+## Session du 26 oct. (nuit) — la 07.60 jouable
+- `PlayPain760.cmd` : build `port\build760` (EBOOT 07.60 lifté, 159 scripts de niveau, données de mise à jour
+  dans `game\update760`). Niveaux testés : Centre-ville PAINdémonium, Gymnase, Parc d'attractions Playground, à 30 FPS.
+- Régénération complète : sections « 07.60 ... » de `NOTES.md` (lift, jt_split760, postlift, passes
+  stackfast/fpfast/natives, jobs SPU directxfer, scripts de niveau, build avec LTO).
+- Corrigé au passage pour les deux versions : plus de réinstallation de CacheData.pak à chaque démarrage,
+  cellFsUnlink réel (dans les dossiers inscriptibles seulement), GetAccountRegion, GetScreenSize, cellSearch,
+  cellGameUpdate, libad.
+- Ouvert : démarrage bloqué ~6 % du temps sur l'écran réseau (voir NOTES, `work\boot_stress.ps1`).
