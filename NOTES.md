@@ -1209,3 +1209,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   unchecked vm_stk_r* reads -> no change (the handle check, now LTO-inlined into func_00229408, ~11.7 % of the
   main thread, is cache-miss bound), reverted. VP_SLOT_TRIM (input-mask prefix) and the HLSL disk cache already on.
 - Remaining dips look like first-use PSO creation / texture uploads (tex share spikes 8 -> 14 % in those windows).
+- Character-select icons (user: some characters show the wrong icon): the texture cache's change check
+  (tex_csum) sampled one word per nbytes/1024 bytes -- for a 16 KB DXT5 icon that is bytes 0..3 of every block,
+  the alpha endpoints, identical for all opaque icons, so an icon streamed over another one kept the old picture.
+  The sample now walks across each 16-byte block. Unverified in game (the first page looked right before too).
