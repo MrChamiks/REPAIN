@@ -1179,3 +1179,8 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - No unsupported vertex/texture format logged. Next: in the capture, compare the foliage draws' prepass vs colour
   pass (depth func EQUAL/LEQUAL, VP used by each, vertex formats), and the sky draw (depth func / far plane).
 - Also reported: the 60 FPS interpolation flickers again a little on 07.60 (not looked at yet).
+- FIXED (26 Oct, 08:40): the per-frame VP vertex ring (MAX_VERTICES 1.57M, 256 B/vertex) was FULL before the
+  colour pass ended (DROPDRAW_DBG now prints vbroom/ibfill: vbroom=1). Hurt Falls' strip foliage, sky and Jarvis
+  uploaded nothing in the colour pass. MAX_VERTICES -> 3145728 (1.5 GB upload heap, process ~2.8 GB private),
+  and indexed strips now go through the index ring (each vertex fetched once; VP_INDEXED=0 reverts).
+  `work\autorun760.ps1 -Theme Axe -Challenge FreePlay -Press 0x4000,0x0000,0x4000 [-Cap]` reproduces the start view.

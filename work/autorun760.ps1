@@ -1,0 +1,32 @@
+# autorun760.ps1 -Theme Axe -Challenge FreePlay [-Name x] [-Env @{}] [-Cap] [-Keep] -- 07.60 build straight into a
+# level through the game's dev autorun (game\update760_install\autorun.txt, read through PS3_BDVD_WRITES), wait
+# for the level script, screenshot the START view (work\auto760_<Name>\shot.png) and, with -Cap, RSX-capture it.
+param([string]$Theme = 'Axe', [string]$Challenge = 'FreePlay', [string]$Name = 'last', [hashtable]$Env = @{},
+      [switch]$Cap, [switch]$Keep, [int]$Settle = 25, [int[]]$Press = @())
+# -Press: pad masks sent (4 s apart) once the level script runs, before the screenshot (0x4000 = X)
+$work = 'D:\PainRecomp\work'; $out = "$work\auto760_$Name"
+Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$out\cap" | Out-Null
+$ar = 'D:\PainRecomp\game\update760_install\autorun.txt'
+"Theme= $Theme`r`nChallenge= $Challenge`r`nSolution= Themes/$Theme/Levels/SinglePlayer/$Challenge/scene_PS3Solution/Solution.chl`r`nCharacter= Jarvis`r`n" |
+    Set-Content -NoNewline -Encoding ascii $ar
+$pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1' }
+if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CAP_DIR = "$out\cap" }
+foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
+foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
+$p = Start-Process -FilePath 'D:\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+     -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
+$p.Id | Set-Content "$work\live.pid"
+try {
+    $key = "${Theme}__SinglePlayer__$Challenge module_start"
+    for ($i = 0; $i -lt 40; $i++) { Start-Sleep 5; if (Select-String -Path "$out\run.err" -Pattern $key -SimpleMatch -Quiet) { break } }
+    Start-Sleep $Settle
+    foreach ($m in $Press) { ('0x{0:X4} 12' -f $m) | Set-Content -NoNewline $pad; Start-Sleep 4 }
+    & "$work\shot.ps1" "$out\shot.png"
+    if ($Cap) { '' | Set-Content "$out\cap\cap.go"; Start-Sleep 6 }
+    $p.Refresh(); "title: $($p.MainWindowTitle)"
+} finally {
+    foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $null) }
+    Remove-Item -Force $ar -ErrorAction SilentlyContinue
+    if (-not $Keep -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+}
