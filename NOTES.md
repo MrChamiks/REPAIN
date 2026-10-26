@@ -1143,3 +1143,11 @@ Same passes as the 03.43 tree, after the lift + postlift:
 4. build760 reconfigured with PAIN_PPU_LTO=ON (ThinLTO).
 Downtown PAINdemonium start view (~5000 draws): 26 FPS -> locked 30. Flight 30. Not ported: the pain_ref_wait
 hand edit (tracing only).
+
+## Boot no longer re-installs CacheData.pak (26 Oct, ~03:40)
+Every boot (03.43 too) showed "PAIN va installer les donnees" twice and rewrote the whole install (1.1 GB on
+07.60). The game tests its flag as `/CacheFlags/CacheDone.flg` -- device-less, built from a data-root string not
+filled yet at that point -- which resolved to <vfs root>/CacheFlags and missed. ppu_fs.cpp host_path: a
+device-less absolute path that misses at the root is retried under PS3_GAME/USRDIR (then overlay / writes dir).
+Now: "All blu-ray files are cached", no dialog, nothing rewritten. Also cellFsUnlink is real for the writable
+places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc tree / overlay under /dev_bdvd.

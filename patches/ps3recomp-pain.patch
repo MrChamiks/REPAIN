@@ -5638,7 +5638,7 @@ index a52a2e1..c10f695 100644
  #ifdef __cplusplus
  }
 diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
-index 4d54b72..adc6f73 100644
+index 4d54b72..4816807 100644
 --- a/runtime/ppu/ppu_fs.cpp
 +++ b/runtime/ppu/ppu_fs.cpp
 @@ -13,6 +13,7 @@
@@ -5649,7 +5649,33 @@ index 4d54b72..adc6f73 100644
  #include "ppu_recomp.h"      /* ppu_context */
  #include "../../libs/filesystem/edat.h"
  #include "ps3emu/nid.h"      /* ps3_compute_nid */
-@@ -222,6 +223,7 @@ static int fd_alloc_dir(DIR* d)
+@@ -196,10 +197,24 @@ static void host_path(char* out, size_t cap, const char* guest)
+             break;
+         }
+     }
+-    if (rel == guest && guest[0] == '/') rel = guest + 1;   /* strip leading '/' */
++    const int no_device = (rel == guest && guest[0] == '/');
++    if (no_device) rel = guest + 1;   /* strip leading '/' */
+     snprintf(out, cap, "%s/%s", ppu_vfs_root, rel);
+     for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
+     ps3_vfs_ps3game_fallback(out, cap);
++    /* A device-less absolute path ("/CacheFlags/CacheDone.flg") that misses at
++     * the root: the title built it from a data-root string it had not filled
++     * yet, which means its USRDIR. PAIN tests its HDD-install flag that way
++     * before the root is set, and every boot re-copied CacheData.pak (1.1 GB on
++     * 07.60). Same last-resort rule sys_fs.c applies to relative opens. */
++    struct stat _st;
++    if (no_device && stat(out, &_st) != 0) {
++        char alt[1100];
++        snprintf(alt, sizeof alt, "%s/PS3_GAME/USRDIR/%s", ppu_vfs_root, rel);
++        for (char* p = alt; *p; p++) if (*p == '\\') *p = '/';
++        ps3_vfs_ps3game_fallback(alt, sizeof alt);
++        if (stat(alt, &_st) == 0) snprintf(out, cap, "%s", alt);
++    }
+ }
+ 
+ /* ---- fd / dir handle tables ---- */
+@@ -222,6 +237,7 @@ static int fd_alloc_dir(DIR* d)
  }
  
  /* ---- handlers ---- */
@@ -5657,7 +5683,7 @@ index 4d54b72..adc6f73 100644
  static void cellFsOpen(ppu_context* ctx)
  {
      char gpath[1024], hpath[1100];
-@@ -248,6 +250,27 @@ static void cellFsOpen(ppu_context* ctx)
+@@ -248,6 +264,27 @@ static void cellFsOpen(ppu_context* ctx)
      if (flags & CELL_FS_O_TRUNC)  oflags |= O_TRUNC;
      if (flags & CELL_FS_O_APPEND) oflags |= O_APPEND;
  
@@ -5685,6 +5711,39 @@ index 4d54b72..adc6f73 100644
      /* A bare device root ("/dev_bdvd") resolves to a DIRECTORY, and open() on a
       * directory fails on Windows. Real cellFsOpen answers EISDIR there, and a
       * title reads that as "the medium is mounted" -- YDKJ probes the disc this
+@@ -793,7 +830,31 @@ static void cellFsMkdir(ppu_context* ctx)
+     ctx->gpr[3] = CELL_OK;   /* existing dir is benign for boot */
+ }
+ static void cellFsRmdir(ppu_context* ctx)  { ctx->gpr[3] = CELL_OK; }
+-static void cellFsUnlink(ppu_context* ctx) { ctx->gpr[3] = CELL_OK; }
++/* cellFsUnlink(path). Deletes only where the title may write: under /dev_bdvd
++ * that is the PS3_BDVD_WRITES dir (never the disc tree or the update overlay),
++ * plus the HDD mounts. Elsewhere it answers CELL_OK and keeps the file, as the
++ * old stub did. PAIN 07.60 removes CacheFlags/CacheProgress.txt when its HDD
++ * install completes; kept, the next boot read it as an interrupted install and
++ * rewrote all 1.1 GB again. */
++static void cellFsUnlink(ppu_context* ctx)
++{
++    char gpath[1024], hpath[1100];
++    guest_strcpy(gpath, (uint32_t)ctx->gpr[3], sizeof gpath);
++    ctx->gpr[3] = CELL_OK;
++    if (strncmp(gpath, "/dev_bdvd/", 10) == 0) {
++        const char* wd = getenv("PS3_BDVD_WRITES");
++        if (!wd || !*wd) return;
++        const char* u = strstr(gpath, "/PS3_GAME/USRDIR/");
++        snprintf(hpath, sizeof hpath, "%s/%s", wd, u ? u + 17 : gpath + 10);
++    } else if ((strncmp(gpath, "/dev_hdd0/", 10) == 0 && getenv("PS3_HDD0_ROOT"))
++            || (strncmp(gpath, "/dev_hdd1/", 10) == 0 && getenv("PS3_HDD1_ROOT"))) {
++        /* only with an explicit host root: without one these resolve into the disc tree */
++        host_path(hpath, sizeof hpath, gpath);
++    } else {
++        return;
++    }
++    if (remove(hpath) != 0) ctx->gpr[3] = (uint64_t)(int64_t)CELL_FS_ENOENT;
++}
+ static void cellFsFsync(ppu_context* ctx)
+ {
+     int fd = (int)(uint32_t)ctx->gpr[3];
 diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
 index b44816b..ff0fdac 100644
 --- a/runtime/ppu/ppu_hle.cpp
@@ -8247,7 +8306,7 @@ index e8baa92..74345eb 100644
      return CELL_OK;
  }
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
-index f076ef8..c782e31 100644
+index f076ef8..05181bc 100644
 --- a/runtime/syscalls/sys_fs.c
 +++ b/runtime/syscalls/sys_fs.c
 @@ -96,6 +96,33 @@ extern __attribute__((weak)) const char* cellGame_get_hdd_title_id(void);
@@ -8284,6 +8343,24 @@ index f076ef8..c782e31 100644
      if (!path || !*path || stat(path, &st) == 0)
          return;
      /* An HDD game (a PSN title, CATEGORY "HG") boots from /dev_hdd0/game/<id>/,
+@@ -998,6 +1025,17 @@ int64_t sys_fs_unlink(ppu_context* ctx)
+     char host_path[1024];
+     sys_fs_translate_path(ps3_path, host_path, sizeof(host_path));
+ 
++    /* The disc is read-only: under /dev_bdvd only a file the title wrote itself
++     * (PS3_BDVD_WRITES, see ppu_fs.cpp) may go -- never the disc tree or the
++     * update overlay (PS3_BDVD_OVERLAY) the translation may have resolved to. */
++    if (ps3_path && strncmp(ps3_path, "/dev_bdvd", 9) == 0) {
++        const char* wd = getenv("PS3_BDVD_WRITES");
++        char wn[1024];
++        if (!wd || !*wd) return CELL_OK;
++        snprintf(wn, sizeof wn, "%s", wd); fs_normalize_sep(wn);
++        if (strncmp(host_path, wn, strlen(wn)) != 0) return CELL_OK;
++    }
++
+ #ifdef _WIN32
+     if (_unlink(host_path) != 0)
+ #else
 diff --git a/runtime/syscalls/sys_semaphore.c b/runtime/syscalls/sys_semaphore.c
 index a05eeec..bbac7c2 100644
 --- a/runtime/syscalls/sys_semaphore.c
