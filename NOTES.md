@@ -1213,3 +1213,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   (tex_csum) sampled one word per nbytes/1024 bytes -- for a 16 KB DXT5 icon that is bytes 0..3 of every block,
   the alpha endpoints, identical for all opaque icons, so an icon streamed over another one kept the old picture.
   The sample now walks across each 16-byte block. Unverified in game (the first page looked right before too).
+- 60 FPS "images qui sautent" (user, Downtown, interpolation on): real frames arrive evenly (PAIN_FI_STATS=1:
+  300/300 gaps 30-37 ms, all interpolated), but the guest beat was a fixed 59.94 Hz while the panel runs at
+  119.998 Hz (DWM): 0.1 % apart, the present queue slipped one refresh every ~17 s. vblank_clock now derives the
+  beat from DwmGetCompositionTimingInfo (display / round(display/60): 59.999 Hz here); VBLANK_HZ still overrides.

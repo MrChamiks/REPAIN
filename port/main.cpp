@@ -56,6 +56,9 @@ extern "C" uint32_t ps3_current_guest_tid(void);
  * there is nothing to shim: the 15.6 ms default timer granularity this works
  * around is a Windows problem. */
 #include <timeapi.h>
+#include <dwmapi.h>      /* DwmGetCompositionTimingInfo: the display refresh for the vblank beat */
+#include <math.h>
+#pragma comment(lib, "dwmapi.lib")
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -209,6 +212,17 @@ static DWORD WINAPI vblank_clock(LPVOID)
     /* VBLANK_HZ=<hz> (test): another beat rate. PAIN's limiter posts semaphore 2
      * every second handler call, so 119.88 lets the game run up to 60 FPS. */
     double hz = 60000.0 / 1001.0;   /* 59.94 Hz */
+    /* Beat on the display's own refresh (DWM), divided down to ~60 Hz: the 60 FPS
+     * interpolation presents twice per 30 FPS game frame at the display's pace, and a
+     * beat a hair off it (59.94 against a 120.00 Hz panel, or the reverse) let the
+     * present queue drain or fill every ~17 s -- a frame held one refresh too long. */
+    { DWM_TIMING_INFO ti; memset(&ti, 0, sizeof ti); ti.cbSize = sizeof ti;
+      if (SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &ti)) && ti.rateRefresh.uiDenominator) {
+          const double disp = (double)ti.rateRefresh.uiNumerator / ti.rateRefresh.uiDenominator;
+          const double n = floor(disp / 60.0 + 0.5);
+          if (n >= 1.0 && disp / n > 50.0 && disp / n < 65.0) hz = disp / n;
+          fprintf(stderr, "[vblank] display %.3f Hz -> guest beat %.3f Hz\n", disp, hz);
+      } }
     { const char* e = getenv("VBLANK_HZ"); if (e && atof(e) > 1.0) hz = atof(e); }
     const double period = (double)f.QuadPart / hz;
     double next = (double)c.QuadPart + period;
