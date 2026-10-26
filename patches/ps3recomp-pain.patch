@@ -492,6 +492,43 @@ index a19c93a..0ee2389 100644
  #define CELL_SPURS_TASK_ERROR_AGAIN             (CELL_ERROR_BASE_SPURS | 0x21)
  #define CELL_SPURS_TASK_ERROR_INVAL             (CELL_ERROR_BASE_SPURS | 0x22)
  #define CELL_SPURS_TASK_ERROR_NOSYS             (CELL_ERROR_BASE_SPURS | 0x23)
+diff --git a/libs/sync/cellSync.c b/libs/sync/cellSync.c
+index f1bf945..f6118bd 100644
+--- a/libs/sync/cellSync.c
++++ b/libs/sync/cellSync.c
+@@ -51,8 +51,10 @@ static inline uint32_t sync_bswap32(uint32_t v)
+ static int sync_trace(void){ static int v=-1; if(v<0){const char*e=getenv("SYNC_TRACE"); v=e?1:0;} return v; }
+ #ifdef _WIN32
+ #define SYNC_TID() ((unsigned long)GetCurrentThreadId())
++#define SYNC_TLS __declspec(thread)
+ #else
+ #define SYNC_TID() ((unsigned long)0)
++#define SYNC_TLS _Thread_local
+ #endif
+ 
+ /* SYNC_WATCH=<hex ea>: log every HLE operation on that one mutex with its word
+@@ -141,8 +143,20 @@ s32 cellSyncMutexTryLock(CellSyncMutex* mutex)
+     uint32_t g   = sync_bswap32(raw);
+     uint16_t freed = (uint16_t)(g >> 16), order = (uint16_t)g;
+ 
+-    if (freed != order)                             /* someone holds it */
++    if (freed != order) {                           /* someone holds it */
++        /* SYNC_BUSY_LOG=1: name a mutex that stays held across 1M failed tries
++         * (a wedged holder), once per address. */
++        static int bl = -1;
++        if (bl < 0) { const char* e = getenv("SYNC_BUSY_LOG"); bl = (e && *e == '1'); }
++        if (bl) {
++            static SYNC_TLS unsigned int last_ea, fails;
++            if (_ea != last_ea) { last_ea = _ea; fails = 0; }
++            if (++fails == 1000000u)
++                fprintf(stderr, "[SYNC] TRYLOCK ea=0x%08X busy x1M: word=%08X (freed=%u order=%u) tid=%lu\n",
++                        _ea, g, freed, order, SYNC_TID());
++        }
+         return CELL_SYNC_ERROR_BUSY;
++    }
+ 
+     uint32_t ng = ((uint32_t)freed << 16) | (uint16_t)(order + 1);
+     if (sync_cas(mutex, _ea, &raw, sync_bswap32(ng))) {
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
 index 286bf47..070b436 100644
 --- a/libs/system/cellSaveData.c

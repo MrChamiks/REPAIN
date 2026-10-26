@@ -63,6 +63,7 @@ static const struct { uint32_t nid, alias; } k_import_alias[] = {
     { 0x5909E3C4u, 0x68B9B011u },   /* memset  -> _sys_memset */
     { 0x2F45D39Cu, 0x2D36462Bu },   /* strlen  -> _sys_strlen */
     { 0x3D85D6F8u, 0x459B4393u },   /* strcmp  -> _sys_strcmp */
+    { 0x273B9711u, 0xA1F9EAFEu },   /* sprintf -> _sys_sprintf (07.60 scripts) */
 };
 
 /* Imports with no _sys_ twin. Returns 1 when handled. */

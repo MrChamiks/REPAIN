@@ -1120,3 +1120,15 @@ not hit the 07.60 title texture (different hash).
   mutex (which SPU job/task), e.g. SPU_INTERP_LOG / resident-module logs without the 32-line cap, or make the
   bank name come out empty again as a test.
 - Runtime: cellVideoOutGetScreenSize -> VALUE_IS_NOT_SET (was unresolved, CELL_OK with garbage).
+
+## 07.60 level PLAYS (26 Oct, ~02:40)
+PAINdemonium Downtown: launch, ragdoll, scoring, ~25-30 FPS, image clean. Two fixes:
+1. The hang after "Loading sound bank" was not audio: `[ppu] unresolved indirect call -> 0x005A59D0` (main
+   thread). Same inline relative jump table the 03.43 lift missed (func_0091F78C, identical in 07.60 at 0x5A554C).
+   The 03.43 targets in work\jt_split.txt map onto 07.60 at -0x37A240 (checked on a masked 12-word window):
+   work\jt_split760.txt (23 of 30; the 7 of func_00056F18 changed and are not needed so far). Pipeline step
+   between loader and lifter: `python work/split_functions.py work/loader760/EBOOT.functions.json $(cat work/jt_split760.txt)`.
+2. 07.60 level scripts import `sprintf` (NID 0x273B9711): aliased to _sys_sprintf in pain_prx.cpp (it answered
+   CELL_OK with an untouched buffer).
+Also: cellSync SYNC_BUSY_LOG=1 names a mutex still held after 1M failed TryLocks (unused in the end: the main
+thread was not stuck on one lock).
