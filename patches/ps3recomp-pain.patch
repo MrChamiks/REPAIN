@@ -191,6 +191,41 @@ index c5ab148..fc16b66 100644
  #ifdef __cplusplus
  }
  #endif
+diff --git a/libs/network/sceNp.c b/libs/network/sceNp.c
+index 697901a..01f2a75 100644
+--- a/libs/network/sceNp.c
++++ b/libs/network/sceNp.c
+@@ -291,6 +291,18 @@ s32 sceNpManagerGetChatRestrictionFlag(s32* isRestricted)
+     return CELL_OK;
+ }
+ 
++/* Account region (SceNpCountryCode {char data[2]; char term; char pad;}, then the
++ * account language): the same fake account, a US one. PAIN 07.60 asks for it at
++ * boot; unimplemented, it answered OK and left both outputs as stack garbage. */
++s32 sceNpManagerGetAccountRegion(void* countryCode, s32* language)
++{
++    if (!s_np_initialized) return SCE_NP_ERROR_NOT_INITIALIZED;
++    const u32 cc = (u32)(uintptr_t)countryCode;
++    if (cc) vm_write32(cc, ((u32)'u' << 24) | ((u32)'s' << 16));
++    if (language) vm_write32((u32)(uintptr_t)language, 1);   /* CELL_SYSUTIL_LANG_ENGLISH_US */
++    return CELL_OK;
++}
++
+ /* Score setup is local even while the NP manager is offline. Games may
+  * initialize it before starting the worker that decides whether to use PSN. */
+ s32 sceNpScoreInit(void)
+diff --git a/libs/network/sceNp.h b/libs/network/sceNp.h
+index a2318a0..3e06030 100644
+--- a/libs/network/sceNp.h
++++ b/libs/network/sceNp.h
+@@ -112,6 +112,7 @@ s32 sceNpGetOnlineId(s32 userId, SceNpOnlineId* onlineId);
+ s32 sceNpGetOnlineName(s32 userId, SceNpOnlineName* onlineName);
+ s32 sceNpGetUserProfile(s32 userId, SceNpUserInfo* userInfo);
+ s32 sceNpGetAccountRegion(s32 userId, u32* region);
++s32 sceNpManagerGetAccountRegion(void* countryCode, s32* language);
+ s32 sceNpGetAccountAge(s32 userId, s32* age);
+ s32 sceNpGetMyLanguages(SceNpMyLanguages* langs);
+ 
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
 index 19a8516..789d570 100644
 --- a/libs/spurs/cellSpurs.c
