@@ -1230,3 +1230,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
   build760 not relinked yet (the user's game held the exe); 03.43 build relinked.
+- Still "plein de flickering" after the radius scaling: the synthesis (fi_synth) now falls back to the real frame
+  (CUR at the pixel) where the two warped samples disagree (sum |a-b| over rgb > 0.35) instead of averaging them --
+  the average is the doubled image that flickered against the real frames. Both builds relinked; not yet confirmed
+  by the user.
