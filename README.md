@@ -13,6 +13,13 @@ Static recompilation of PAIN (PS3, BCES00548) to Windows/x64 with ps3recomp.
   `PAIN_NO_UNLOCK=1` keeps the game's own rule).
 - Texture replacements: `work\mods\textures.txt` (`<hash> <png>`; `PAIN_TEX_LIST=1` logs the hashes).
 
+### 07.60 build (last title update: more themes, characters, Hurt Falls)
+`PlayPain760.cmd` runs `port\build760\PainRecomp.exe` on `game\EBOOT_0760.ELF` (decrypted with RPCS3, free
+licence) with the merged update data in `game\update760\USRDIR`. Menus, theme select and levels play at 30 FPS
+(Downtown, Gym, Amusement Park tested). Paid DLC themes still need their own licences (`.rap` from your PS3,
+`work\rap2rifkey.py`). The lifted code, the 159 level scripts and the update data are regenerated, not
+stored: the steps are in `NOTES.md` (sections "07.60 ...").
+
 ## Repository
 This private repository holds the port's sources and scripts, the game's disc files (`game/`, large files in
 Git LFS), the lifted PPU code (`work/recompiled/`) and the mods (`work/mods/`). Not included:
