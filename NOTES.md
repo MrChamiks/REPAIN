@@ -1166,3 +1166,16 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   without a kick, so a lost kick cannot block forever. Next: an RSX capture of a stuck boot (none caught yet in
   12 armed runs), or log FIFO get/put/jump/call around the network-init -> front-end switch.
 - Workaround for players: restart the game if the network-init screen stays black.
+
+## OPEN (user, 26 Oct morning): 07.60 "Les chutes du mal" (Axe/FreePlay) -- pink foliage and sky
+- User screenshot: palms, ferns and the sky render as flat (142,119,127)-ish mauve silhouettes = the colour-pass
+  CLEAR colour (same signature as the 03.43 "pink Jarvis": the Z-prepass writes depth with the alpha-tested
+  shape, the colour pass then fails the depth test -- or is dropped -- so the clear colour shows through).
+  Other levels (Downtown, Gym, AmusementPark, SkiArea) look right; mid-flight in Axe the ferns looked right.
+- Repro without menus: write `game\update760_install\autorun.txt` (read through PS3_BDVD_WRITES) with
+  `Theme= Axe` / `Challenge= FreePlay` / `Solution= Themes/Axe/Levels/SinglePlayer/FreePlay/scene_PS3Solution/Solution.chl`
+  / `Character= Jarvis`; the level is on screen ~60 s after boot. Capture the START view (before launching):
+  RSX_CAP=go:2:1, RSX_CAP_MINDRAWS=1, RSX_CAP_DIR, then touch cap.go (as in work\boot_stress.ps1).
+- No unsupported vertex/texture format logged. Next: in the capture, compare the foliage draws' prepass vs colour
+  pass (depth func EQUAL/LEQUAL, VP used by each, vertex formats), and the sky draw (depth func / far plane).
+- Also reported: the 60 FPS interpolation flickers again a little on 07.60 (not looked at yet).
