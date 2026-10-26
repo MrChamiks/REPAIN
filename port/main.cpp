@@ -110,6 +110,7 @@ int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 void     cellGcm_fifo_kick_wait(unsigned ms);  /* idle wait, cut short by a fence poll */
 unsigned cellGcm_flip_request_count(void);
+unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame */
 }
 
 /* ---------------------------------------------------------------------------
@@ -272,6 +273,34 @@ extern "C" void pain_ref_wait(uint32_t ea, uint32_t target)
     const uint32_t r0 = vm_read32(ea);
     while ((int32_t)(vm_read32(ea) - target) < 0) YieldProcessor();
     if (t0) ps3_ft_span(PS3_FT_REF_WAIT, ps3_current_guest_tid(), target, r0, t0, ps3_ft_now());
+}
+
+/* Boot watchdog. ~1 boot in 15 never leaves the network-init screen's renderer: the game
+ * logic runs on (save load, menus) but every frame has a single draw, forever (NOTES.md,
+ * "Intermittent boot"). Cause not found yet; during the first 3 minutes, 30 s in a row of
+ * flipping frames with at most one draw ends the process with exit code 75, and
+ * PlayPain*.cmd starts the game again. PAIN_BOOT_WATCHDOG=0 disables it. */
+#define PAIN_EXIT_RESTART 75
+static DWORD WINAPI boot_watchdog(LPVOID)
+{
+    const char* e = getenv("PAIN_BOOT_WATCHDOG");
+    if (e && *e == '0') return 0;
+    unsigned run = 0, last_flips = cellGcm_flip_request_count();
+    for (int t = 0; t < 180; t++) {
+        Sleep(1000);
+        const unsigned flips = cellGcm_flip_request_count();
+        const int flowing = flips - last_flips >= 10;      /* the game is presenting */
+        last_flips = flips;
+        if (t < 10 || !flowing) { run = 0; continue; }
+        if (rsx_dbg_last_draws() <= 1) run++; else run = 0;
+        if (run >= 30) {
+            fprintf(stderr, "[watchdog] boot stuck on the network-init renderer (30 s at <= 1 draw/frame): "
+                            "exit %d for a restart\n", PAIN_EXIT_RESTART);
+            fflush(stderr); fflush(stdout);
+            TerminateProcess(GetCurrentProcess(), PAIN_EXIT_RESTART);
+        }
+    }
+    return 0;
 }
 
 static DWORD WINAPI frame_clock(LPVOID)
@@ -544,6 +573,7 @@ int main(int argc, char** argv)
           CreateThread(NULL, 64u * 1024, vblank_clock, NULL, 0, NULL);
       } }
     CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);
+    CreateThread(NULL, 64u * 1024, boot_watchdog, NULL, 0, NULL);
 
     printf("\n[boot] dispatching entry OPD 0x%08X (stack top 0x%08X)\n\n",
            entry, STACK_TOP);

@@ -1195,3 +1195,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Boot stall: NOT GCM_KICK_WAIT (gated off for the first 60 s: still 2 / 30 stuck) and not a RemoveWorkload
   loop (removals succeed in stuck boots). PS3_NETSTART_CANCEL=1 (cancelled net dialog) does not shorten the
   network init either (the update check still runs, the network-error dialog shows twice): off by default.
+- WORKAROUND (26 Oct, ~11:30): boot watchdog in port/main.cpp. During the first 3 minutes, 30 s in a row of
+  flipping frames with <= 1 draw (rsx_dbg_last_draws(), new in the backend) -> TerminateProcess(75), and
+  PlayPain.cmd / PlayPain760.cmd loop on exit code 75. Validation: 24 boots, 23 reached the menu with no false
+  trigger, the stuck one (run 17) exited 75. PAIN_BOOT_WATCHDOG=0 disables it.
