@@ -62,6 +62,15 @@ NATIVE = {
 ''',
 }
 KEEP_ORIG = {'func_0092A480'}   # original body kept as <name>_lifted for the cold path
+# `pain_natives.py <dir> 0760`: the same three helpers in the 07.60 EBOOT (identical masked bodies,
+# work/match_funcs.py): 0x92A3F8 -> 0x5A8DE0, 0x4F2B04 -> 0x2282E4, 0x92A480 -> 0x5A8E68.
+if len(sys.argv) > 2 and sys.argv[2] == '0760':
+    REN = {'func_0092A3F8': 'func_005A8DE0', 'func_004F2B04': 'func_002282E4', 'func_0092A480': 'func_005A8E68'}
+    def ren(t):
+        for a, b in REN.items(): t = t.replace(a, b)
+        return t
+    NATIVE = {ren(k): ren(v) for k, v in NATIVE.items()}
+    KEEP_ORIG = {ren(k) for k in KEEP_ORIG}
 done = 0
 for fn in sorted(os.listdir(d)):
     if not fn.endswith('.cpp'): continue

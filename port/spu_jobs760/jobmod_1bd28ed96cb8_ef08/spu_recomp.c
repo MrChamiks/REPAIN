@@ -3,6 +3,14 @@
 #include "spu_helpers.h"
 
 
+/* Direct transfer to another lifted function of this image (work/spu_directxfer.py):
+ * a musttail call instead of the trampoline bounce, unless an SPU interrupt is
+ * pending -- the drain loop is where it is delivered. */
+#define SPU_XFER(c, F) do { \
+        if (__builtin_expect((c)->int_enable && ((c)->event_status & (c)->event_mask), 0)) { \
+            g_spu_trampoline_fn = F; return; } \
+        __attribute__((musttail)) return F(c); } while (0)
+
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004030(spu_context* ctx) {
         ctx->gpr[17] = spu_ori(ctx->gpr[5], 0);
         ctx->gpr[13] = spu_ls_read128(ctx, 0x50C0);
@@ -25,12 +33,12 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004030(spu_context* ctx) {
         ctx->gpr[6] = spu_fm(ctx->gpr[2], ctx->gpr[3]);
         ctx->gpr[14] = spu_fnms(ctx->gpr[6], ctx->gpr[5], ctx->gpr[2]);
         ctx->gpr[14] = spu_fma(ctx->gpr[14], ctx->gpr[3], ctx->gpr[6]);
-        if (ctx->gpr[4]._u32[0] == 0) { ctx->pc = 0x41C4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041C4; return; }
+        if (ctx->gpr[4]._u32[0] == 0) { ctx->pc = 0x41C4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041C4); }
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
         ctx->gpr[19] = spu_fcgt(ctx->gpr[5], ctx->gpr[12]);
-        if (ctx->gpr[19]._u32[0] == 0) { ctx->pc = 0x41C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041C8; return; }
+        if (ctx->gpr[19]._u32[0] == 0) { ctx->pc = 0x41C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041C8); }
         ctx->gpr[10] = spu_il(0);
-        { ctx->pc = 0x40B4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040B4; return; }
+        { ctx->pc = 0x40B4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040B4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000409C(spu_context* ctx) {
@@ -39,36 +47,36 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_0000409C(spu_context* ctx) {
         ctx->gpr[2] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
         /* nop */;
         ctx->gpr[21] = spu_fcgt(ctx->gpr[2], ctx->gpr[12]);
-        if (ctx->gpr[21]._u32[0] == 0) { ctx->pc = 0x41BC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041BC; return; }
-        { ctx->pc = 0x40B4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040B4; return; }
+        if (ctx->gpr[21]._u32[0] == 0) { ctx->pc = 0x41BC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041BC); }
+        { ctx->pc = 0x40B4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040B4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000040B4(spu_context* ctx) {
         ctx->gpr[10] = spu_ai(ctx->gpr[10], 1);
         ctx->gpr[8] = spu_ai(ctx->gpr[8], 80);
         ctx->gpr[20] = spu_ceq(ctx->gpr[10], ctx->gpr[4]);
-        if (ctx->gpr[20]._u32[0] == 0) { ctx->pc = 0x409C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000409C; return; }
+        if (ctx->gpr[20]._u32[0] == 0) { ctx->pc = 0x409C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000409C); }
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
-        { ctx->pc = 0x40C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040C8; return; }
+        { ctx->pc = 0x40C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040C8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000040C8(spu_context* ctx) {
         ctx->gpr[7] = spu_il(0);
-        { ctx->pc = 0x40CC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040CC; return; }
+        { ctx->pc = 0x40CC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040CC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000040CC(spu_context* ctx) {
         ctx->gpr[40] = spu_ls_read128(ctx, ctx->gpr[13]._u32[0] + 0x14E0);
         ctx->gpr[4] = spu_rotqbyi(ctx->gpr[40], 4);
         ctx->gpr[39] = spu_clgt(ctx->gpr[4], ctx->gpr[10]);
-        if (ctx->gpr[39]._u32[0] == 0) { ctx->pc = 0x419C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000419C; return; }
-        { ctx->pc = 0x40DC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040DC; return; }
+        if (ctx->gpr[39]._u32[0] == 0) { ctx->pc = 0x419C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000419C); }
+        { ctx->pc = 0x40DC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040DC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000040DC(spu_context* ctx) {
         ctx->gpr[42] = spu_ceqbi(ctx->gpr[7], 0);
         ctx->gpr[41] = spu_xsbh(ctx->gpr[42]);
-        if (ctx->gpr[41]._u16[0] == 0) { ctx->pc = 0x419C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000419C; return; }
+        if (ctx->gpr[41]._u16[0] == 0) { ctx->pc = 0x419C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000419C); }
         ctx->gpr[26] = spu_fs(ctx->gpr[12], ctx->gpr[5]);
         ctx->gpr[25] = spu_ila(0x10203);
         ctx->gpr[27] = spu_ai(ctx->gpr[4], -1);
@@ -76,7 +84,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000040DC(spu_context* ctx) {
         ctx->gpr[24] = spu_fm(ctx->gpr[14], ctx->gpr[26]);
         ctx->gpr[23] = spu_shufb(ctx->gpr[24], ctx->gpr[24], ctx->gpr[25]);
         ctx->gpr[6] = spu_fma(ctx->gpr[15], ctx->gpr[23], ctx->gpr[16]);
-        if (ctx->gpr[22]._u32[0] == 0) { ctx->pc = 0x41AC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041AC; return; }
+        if (ctx->gpr[22]._u32[0] == 0) { ctx->pc = 0x41AC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041AC); }
         ctx->gpr[4] = spu_il(0);
         ctx->gpr[49] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x0);
         ctx->gpr[9] = spu_rotqbyi(ctx->gpr[6], 4);
@@ -88,7 +96,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000040DC(spu_context* ctx) {
         ctx->gpr[44] = spu_fa(ctx->gpr[46], ctx->gpr[45]);
         ctx->gpr[43] = spu_fcgt(ctx->gpr[44], ctx->gpr[11]);
         ctx->gpr[7] = spu_sfi(ctx->gpr[43], 0);
-        { ctx->pc = 0x4134; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004134; return; }
+        { ctx->pc = 0x4134; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004134); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004134(spu_context* ctx) {
@@ -97,7 +105,7 @@ loc_00004134:
         ctx->gpr[4] = spu_ai(ctx->gpr[4], 16);
         ctx->gpr[35] = spu_xsbh(ctx->gpr[36]);
         ctx->gpr[5] = spu_ceqi(ctx->gpr[4], 48);
-        if (ctx->gpr[35]._u16[0] != 0) { ctx->pc = 0x4180; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004180; return; }
+        if (ctx->gpr[35]._u16[0] != 0) { ctx->pc = 0x4180; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004180); }
         /* nop */;
         ctx->gpr[34] = spu_ls_read128(ctx, ctx->gpr[4]._u32[0] + ctx->gpr[8]._u32[0]);
         ctx->gpr[32] = spu_fm(ctx->gpr[34], ctx->gpr[6]);
@@ -111,8 +119,8 @@ loc_00004134:
         ctx->gpr[38] = spu_ceqbi(ctx->gpr[7], 0);
         /* branch hint (ignored) */;
         ctx->gpr[37] = spu_xsbh(ctx->gpr[38]);
-        if (ctx->gpr[37]._u16[0] == 0) { ctx->pc = 0x41B0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041B0; return; }
-        { ctx->pc = 0x4180; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004180; return; }
+        if (ctx->gpr[37]._u16[0] == 0) { ctx->pc = 0x41B0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041B0); }
+        { ctx->pc = 0x4180; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004180); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004180(spu_context* ctx) {
@@ -122,8 +130,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004180(spu_context* ctx) {
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
         ctx->gpr[4] = spu_rotqbyi(ctx->gpr[40], 4);
         ctx->gpr[39] = spu_clgt(ctx->gpr[4], ctx->gpr[10]);
-        if (ctx->gpr[39]._u32[0] != 0) { ctx->pc = 0x40DC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040DC; return; }
-        { ctx->pc = 0x419C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000419C; return; }
+        if (ctx->gpr[39]._u32[0] != 0) { ctx->pc = 0x40DC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040DC); }
+        { ctx->pc = 0x419C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000419C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000419C(spu_context* ctx) {
@@ -135,28 +143,28 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_0000419C(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041AC(spu_context* ctx) {
         ctx->gpr[7] = spu_il(1);
-        { ctx->pc = 0x41B0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041B0; return; }
+        { ctx->pc = 0x41B0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041B0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041B0(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[17]._u32[0] + 0x0, ctx->gpr[6]);
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
-        { ctx->pc = 0x40CC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040CC; return; }
+        { ctx->pc = 0x40CC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040CC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041BC(spu_context* ctx) {
         ctx->gpr[5] = spu_ori(ctx->gpr[2], 0);
-        { ctx->pc = 0x40C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040C8; return; }
+        { ctx->pc = 0x40C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040C8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041C4(spu_context* ctx) {
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[8]._u32[0] + 0x40);
-        { ctx->pc = 0x41C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041C8; return; }
+        { ctx->pc = 0x41C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041C8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041C8(spu_context* ctx) {
         ctx->gpr[10] = spu_il(0);
-        { ctx->pc = 0x40C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000040C8; return; }
+        { ctx->pc = 0x40C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000040C8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041D0(spu_context* ctx) {
@@ -167,17 +175,17 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000041D0(spu_context* ctx) {
         /* nop */;
         ctx->gpr[9] = spu_shlqbyi(ctx->gpr[4], 0);
         ctx->gpr[3] = spu_cgti(ctx->gpr[10], 0);
-        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x423C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000423C; return; }
+        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x423C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000423C); }
         ctx->gpr[6] = spu_il(0);
         ctx->gpr[8] = spu_rotqbyi(ctx->gpr[11], 4);
-        { ctx->pc = 0x4208; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004208; return; }
+        { ctx->pc = 0x4208; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004208); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000041FC(spu_context* ctx) {
         /* branch hint (ignored) */;
         /* nop */;
-        if (ctx->gpr[7]._u32[0] == 0) { ctx->pc = 0x423C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000423C; return; }
-        { ctx->pc = 0x4208; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004208; return; }
+        if (ctx->gpr[7]._u32[0] == 0) { ctx->pc = 0x423C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000423C); }
+        { ctx->pc = 0x4208; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004208); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004208(spu_context* ctx) {
@@ -191,7 +199,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004208(spu_context* ctx) {
         ctx->gpr[13] = spu_rotqbyi(ctx->gpr[12], 8);
         ctx->gpr[4] = spu_fa(ctx->gpr[12], ctx->gpr[13]);
         ctx->gpr[2] = spu_fcgt(ctx->gpr[9], ctx->gpr[4]);
-        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x41FC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000041FC; return; }
+        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x41FC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000041FC); }
         ctx->gpr[3] = spu_il(0);
         SPU_RET(ctx);
 }
@@ -208,8 +216,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004294(spu_context* ctx) {
         ctx->gpr[7] = spu_rotqby(ctx->gpr[8], ctx->gpr[9]);
         ctx->gpr[6] = spu_clgt(ctx->gpr[7], ctx->gpr[81]);
         /* nop */;
-        if (ctx->gpr[6]._u32[0] == 0) { ctx->pc = 0x42E0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000042E0; return; }
-        { ctx->pc = 0x42B0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000042B0; return; }
+        if (ctx->gpr[6]._u32[0] == 0) { ctx->pc = 0x42E0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000042E0); }
+        { ctx->pc = 0x42B0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000042B0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000042B0(spu_context* ctx) {
@@ -222,14 +230,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000042B0(spu_context* ctx) {
         ctx->gpr[81] = spu_ai(ctx->gpr[81], 1);
         ctx->gpr[5] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[4] = spu_xsbh(ctx->gpr[5]);
-        if (ctx->gpr[4]._u16[0] != 0) { ctx->pc = 0x4294; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004294; return; }
+        if (ctx->gpr[4]._u16[0] != 0) { ctx->pc = 0x4294; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004294); }
         ctx->gpr[3] = spu_il(1);
-        { ctx->pc = 0x42E4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000042E4; return; }
+        { ctx->pc = 0x42E4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000042E4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000042E0(spu_context* ctx) {
         ctx->gpr[3] = spu_il(0);
-        { ctx->pc = 0x42E4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000042E4; return; }
+        { ctx->pc = 0x42E4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000042E4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000042E4(spu_context* ctx) {
@@ -261,21 +269,21 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004318(spu_context* ctx) {
         ctx->gpr[11] = spu_ls_read128(ctx, ctx->gpr[5]._u32[0] + 0x100);
         ctx->gpr[3] = spu_cgti(ctx->gpr[11], 0);
         /* nop */;
-        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x43C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000043C8; return; }
+        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x43C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000043C8); }
         ctx->gpr[9] = spu_ilhu(0x8000);
         ctx->gpr[10] = spu_rotqbyi(ctx->gpr[12], 4);
         ctx->gpr[6] = spu_il(0);
         ctx->gpr[9] = spu_xor(ctx->gpr[14], ctx->gpr[9]);
         /* nop */;
-        { ctx->pc = 0x4378; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004378; return; }
+        { ctx->pc = 0x4378; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004378); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004368(spu_context* ctx) {
         ctx->gpr[7] = spu_selb(ctx->gpr[7], ctx->gpr[16], ctx->gpr[4]);
         /* branch hint (ignored) */;
         /* nop */;
-        if (ctx->gpr[8]._u32[0] == 0) { ctx->pc = 0x43C8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000043C8; return; }
-        { ctx->pc = 0x4378; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004378; return; }
+        if (ctx->gpr[8]._u32[0] == 0) { ctx->pc = 0x43C8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000043C8); }
+        { ctx->pc = 0x4378; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004378); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004378(spu_context* ctx) {
@@ -290,14 +298,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004378(spu_context* ctx) {
         ctx->gpr[16] = spu_fa(ctx->gpr[17], ctx->gpr[18]);
         ctx->gpr[15] = spu_fcgt(ctx->gpr[9], ctx->gpr[16]);
         ctx->gpr[4] = spu_fcgt(ctx->gpr[7], ctx->gpr[16]);
-        if (ctx->gpr[15]._u32[0] == 0) { ctx->pc = 0x4368; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004368; return; }
+        if (ctx->gpr[15]._u32[0] == 0) { ctx->pc = 0x4368; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004368); }
         ctx->gpr[14] = spu_il(2);
         ctx->gpr[12] = spu_ls_read128(ctx, ctx->gpr[13]._u32[0] + 0x0);
         ctx->gpr[7] = spu_il(0);
         ctx->gpr[22] = spu_cwd(ctx->gpr[13], 0);
         ctx->gpr[5] = spu_shufb(ctx->gpr[14], ctx->gpr[12], ctx->gpr[22]);
         spu_ls_write128(ctx, ctx->gpr[13]._u32[0] + 0x0, ctx->gpr[5]);
-        { ctx->pc = 0x43C0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000043C0; return; }
+        { ctx->pc = 0x43C0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000043C0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000043C0(spu_context* ctx) {
@@ -309,14 +317,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000043C8(spu_context* ctx) {
         /* branch hint (ignored) */;
         ctx->gpr[23] = spu_fcgt(ctx->gpr[7], ctx->gpr[14]);
         /* nop */;
-        if (ctx->gpr[23]._u32[0] == 0) { ctx->pc = 0x43C0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000043C0; return; }
+        if (ctx->gpr[23]._u32[0] == 0) { ctx->pc = 0x43C0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000043C0); }
         ctx->gpr[26] = spu_il(0);
         ctx->gpr[25] = spu_ls_read128(ctx, ctx->gpr[13]._u32[0] + 0x0);
         ctx->gpr[7] = spu_il(0);
         ctx->gpr[27] = spu_cwd(ctx->gpr[13], 0);
         ctx->gpr[24] = spu_shufb(ctx->gpr[26], ctx->gpr[25], ctx->gpr[27]);
         spu_ls_write128(ctx, ctx->gpr[13]._u32[0] + 0x0, ctx->gpr[24]);
-        { ctx->pc = 0x43C0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000043C0; return; }
+        { ctx->pc = 0x43C0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000043C0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000043F8(spu_context* ctx) {
@@ -341,14 +349,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000043F8(spu_context* ctx) {
         ctx->gpr[1] = spu_ai(ctx->gpr[1], -192);
         /* branch hint (ignored) */;
         /* nop */;
-        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x453C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000453C; return; }
+        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x453C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000453C); }
         ctx->gpr[82] = spu_il(0);
         ctx->gpr[85] = spu_fsmbi(0xFFFF);
         ctx->gpr[80] = spu_ai(ctx->gpr[6], 352);
         ctx->gpr[81] = spu_fsmbi(0x0);
         ctx->gpr[87] = spu_ori(ctx->gpr[82], 0);
         /* nop */;
-        { ctx->pc = 0x4468; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004468; return; }
+        { ctx->pc = 0x4468; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004468); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004468(spu_context* ctx) {
@@ -361,10 +369,10 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004468(spu_context* ctx) {
         /* branch hint (ignored) */;
         ctx->gpr[5] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + 0x20);
         ctx->gpr[4] = spu_ceqi(ctx->gpr[5], 1);
-        if (ctx->gpr[5]._u32[0] == 0) { ctx->pc = 0x44D0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000044D0; return; }
+        if (ctx->gpr[5]._u32[0] == 0) { ctx->pc = 0x44D0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000044D0); }
         /* nop */;
-        if (ctx->gpr[4]._u32[0] != 0) { ctx->pc = 0x4510; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004510; return; }
-        { ctx->pc = 0x4498; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004498; return; }
+        if (ctx->gpr[4]._u32[0] != 0) { ctx->pc = 0x4510; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004510); }
+        { ctx->pc = 0x4498; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004498); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004498(spu_context* ctx) {
@@ -375,8 +383,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004498(spu_context* ctx) {
         ctx->gpr[9] = spu_rotqby(ctx->gpr[10], ctx->gpr[11]);
         ctx->gpr[6] = spu_clgt(ctx->gpr[9], ctx->gpr[81]);
         /* nop */;
-        if (ctx->gpr[6]._u32[0] != 0) { ctx->pc = 0x4468; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004468; return; }
-        { ctx->pc = 0x44B8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000044B8; return; }
+        if (ctx->gpr[6]._u32[0] != 0) { ctx->pc = 0x4468; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004468); }
+        { ctx->pc = 0x44B8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000044B8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000044B8(spu_context* ctx) {
@@ -385,13 +393,13 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000044B8(spu_context* ctx) {
         ctx->gpr[14] = spu_cbd(ctx->gpr[1], 15);
         ctx->gpr[12] = spu_shufb(ctx->gpr[85], ctx->gpr[13], ctx->gpr[14]);
         spu_ls_write128(ctx, ctx->gpr[86]._u32[0] + 0x20, ctx->gpr[12]);
-        { ctx->pc = 0x44D8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000044D8; return; }
+        { ctx->pc = 0x44D8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000044D8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000044D0(spu_context* ctx) {
         ctx->gpr[4] = spu_il(1);
         /* nop */;
-        { ctx->pc = 0x44D8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000044D8; return; }
+        { ctx->pc = 0x44D8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000044D8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000044D8(spu_context* ctx) {
@@ -419,15 +427,15 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004510(spu_context* ctx) {
         ctx->gpr[7] = spu_fcgt(ctx->gpr[3], ctx->gpr[87]);
         /* nop */;
         ctx->gpr[3] = spu_ceqi(ctx->gpr[4], 0);
-        if (ctx->gpr[7]._u32[0] == 0) { ctx->pc = 0x4498; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004498; return; }
+        if (ctx->gpr[7]._u32[0] == 0) { ctx->pc = 0x4498; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004498); }
         ctx->gpr[82] = spu_selb(ctx->gpr[6], ctx->gpr[82], ctx->gpr[3]);
         ctx->gpr[85] = spu_selb(ctx->gpr[81], ctx->gpr[85], ctx->gpr[3]);
-        { ctx->pc = 0x4498; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004498; return; }
+        { ctx->pc = 0x4498; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004498); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000453C(spu_context* ctx) {
         ctx->gpr[85] = spu_il(-1);
-        { ctx->pc = 0x44B8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000044B8; return; }
+        { ctx->pc = 0x44B8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000044B8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004548(spu_context* ctx) {
@@ -438,21 +446,21 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004548(spu_context* ctx) {
         ctx->gpr[4] = spu_ls_read128(ctx, ctx->gpr[13]._u32[0] + 0x120);
         ctx->gpr[3] = spu_cgti(ctx->gpr[4], 0);
         /* nop */;
-        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x45E0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045E0; return; }
+        if (ctx->gpr[3]._u32[0] == 0) { ctx->pc = 0x45E0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045E0); }
         ctx->gpr[9] = spu_ori(ctx->gpr[4], 0);
         ctx->gpr[8] = spu_rotqbyi(ctx->gpr[10], 4);
         ctx->gpr[7] = spu_il(0);
         ctx->gpr[11] = spu_fsmbi(0x0);
         ctx->gpr[6] = spu_ai(ctx->gpr[13], 96);
-        { ctx->pc = 0x4590; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004590; return; }
+        { ctx->pc = 0x4590; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004590); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004580(spu_context* ctx) {
         ctx->gpr[24] = spu_ceqbi(ctx->gpr[3], 0);
         /* branch hint (ignored) */;
         ctx->gpr[23] = spu_xsbh(ctx->gpr[24]);
-        if (ctx->gpr[23]._u16[0] != 0) { ctx->pc = 0x45D4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045D4; return; }
-        { ctx->pc = 0x4590; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004590; return; }
+        if (ctx->gpr[23]._u16[0] != 0) { ctx->pc = 0x45D4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045D4); }
+        { ctx->pc = 0x4590; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004590); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004590(spu_context* ctx) {
@@ -469,11 +477,11 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004590(spu_context* ctx) {
         ctx->gpr[15] = spu_fcgt(ctx->gpr[11], ctx->gpr[16]);
         ctx->gpr[2] = spu_nor(ctx->gpr[15], ctx->gpr[15]);
         ctx->gpr[3] = spu_sfi(ctx->gpr[2], 0);
-        if (ctx->gpr[14]._u32[0] != 0) { ctx->pc = 0x4580; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004580; return; }
+        if (ctx->gpr[14]._u32[0] != 0) { ctx->pc = 0x4580; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004580); }
         ctx->gpr[7] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[6] = spu_xsbh(ctx->gpr[7]);
-        if (ctx->gpr[6]._u16[0] == 0) { ctx->pc = 0x45E0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045E0; return; }
-        { ctx->pc = 0x45D4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045D4; return; }
+        if (ctx->gpr[6]._u16[0] == 0) { ctx->pc = 0x45E0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045E0); }
+        { ctx->pc = 0x45D4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045D4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000045D4(spu_context* ctx) {
@@ -490,7 +498,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000045E0(spu_context* ctx) {
         ctx->gpr[9] = spu_shufb(ctx->gpr[9], ctx->gpr[5], ctx->gpr[11]);
         ctx->gpr[10] = spu_cgti(ctx->gpr[6], 0);
         /* nop */;
-        if (ctx->gpr[10]._u32[0] == 0) { ctx->pc = 0x467C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000467C; return; }
+        if (ctx->gpr[10]._u32[0] == 0) { ctx->pc = 0x467C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000467C); }
         ctx->gpr[8] = spu_ori(ctx->gpr[6], 0);
         ctx->gpr[11] = spu_rotqbyi(ctx->gpr[9], 4);
         ctx->gpr[6] = spu_il(0);
@@ -498,15 +506,15 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000045E0(spu_context* ctx) {
         ctx->gpr[5] = spu_ai(ctx->gpr[13], 96);
         ctx->gpr[7] = spu_ori(ctx->gpr[11], 0);
         /* nop */;
-        { ctx->pc = 0x4630; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004630; return; }
+        { ctx->pc = 0x4630; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004630); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004620(spu_context* ctx) {
         ctx->gpr[36] = spu_ceqbi(ctx->gpr[2], 0);
         /* branch hint (ignored) */;
         ctx->gpr[35] = spu_xsbh(ctx->gpr[36]);
-        if (ctx->gpr[35]._u16[0] != 0) { ctx->pc = 0x4674; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004674; return; }
-        { ctx->pc = 0x4630; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004630; return; }
+        if (ctx->gpr[35]._u16[0] != 0) { ctx->pc = 0x4674; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004674); }
+        { ctx->pc = 0x4630; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004630); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004630(spu_context* ctx) {
@@ -523,11 +531,11 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004630(spu_context* ctx) {
         ctx->gpr[27] = spu_fcgt(ctx->gpr[10], ctx->gpr[28]);
         ctx->gpr[26] = spu_nor(ctx->gpr[27], ctx->gpr[27]);
         ctx->gpr[2] = spu_sfi(ctx->gpr[26], 0);
-        if (ctx->gpr[25]._u32[0] != 0) { ctx->pc = 0x4620; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004620; return; }
+        if (ctx->gpr[25]._u32[0] != 0) { ctx->pc = 0x4620; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004620); }
         ctx->gpr[37] = spu_ceqbi(ctx->gpr[2], 0);
         ctx->gpr[5] = spu_xsbh(ctx->gpr[37]);
-        if (ctx->gpr[5]._u16[0] == 0) { ctx->pc = 0x4680; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004680; return; }
-        { ctx->pc = 0x4674; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004674; return; }
+        if (ctx->gpr[5]._u16[0] == 0) { ctx->pc = 0x4680; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004680); }
+        { ctx->pc = 0x4674; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004674); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004674(spu_context* ctx) {
@@ -537,7 +545,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004674(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000467C(spu_context* ctx) {
         ctx->gpr[11] = spu_rotqbyi(ctx->gpr[9], 4);
-        { ctx->pc = 0x4680; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004680; return; }
+        { ctx->pc = 0x4680; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004680); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004680(spu_context* ctx) {
@@ -558,14 +566,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004680(spu_context* ctx) {
         ctx->gpr[38] = spu_fcgt(ctx->gpr[39], ctx->gpr[40]);
         ctx->gpr[13] = spu_nor(ctx->gpr[38], ctx->gpr[38]);
         ctx->gpr[3] = spu_sfi(ctx->gpr[13], 0);
-        { ctx->pc = 0x46C4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000046C4; return; }
+        { ctx->pc = 0x46C4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000046C4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000046C4(spu_context* ctx) {
 loc_000046C4:
         ctx->gpr[58] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[57] = spu_xsbh(ctx->gpr[58]);
-        if (ctx->gpr[57]._u16[0] != 0) { ctx->pc = 0x45D4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045D4; return; }
+        if (ctx->gpr[57]._u16[0] != 0) { ctx->pc = 0x45D4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045D4); }
         ctx->gpr[56] = spu_ls_read128(ctx, ctx->gpr[6]._u32[0] + 0x0);
         ctx->gpr[6] = spu_ai(ctx->gpr[6], 16);
         ctx->gpr[47] = spu_ceq(ctx->gpr[6], ctx->gpr[7]);
@@ -580,7 +588,7 @@ loc_000046C4:
         ctx->gpr[48] = spu_nor(ctx->gpr[49], ctx->gpr[49]);
         ctx->gpr[3] = spu_sfi(ctx->gpr[48], 0);
         if (ctx->gpr[47]._u32[0] == 0) goto loc_000046C4;
-        { ctx->pc = 0x45D4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000045D4; return; }
+        { ctx->pc = 0x45D4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000045D4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004710(spu_context* ctx) {
@@ -605,14 +613,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004710(spu_context* ctx) {
         ctx->gpr[3] = spu_fcgt(ctx->gpr[13], ctx->gpr[2]);
         ctx->gpr[7] = spu_nor(ctx->gpr[3], ctx->gpr[3]);
         ctx->gpr[3] = spu_sfi(ctx->gpr[7], 0);
-        { ctx->pc = 0x4764; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004764; return; }
+        { ctx->pc = 0x4764; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004764); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004764(spu_context* ctx) {
 loc_00004764:
         ctx->gpr[30] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[29] = spu_xsbh(ctx->gpr[30]);
-        if (ctx->gpr[29]._u16[0] != 0) { ctx->pc = 0x47A8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000047A8; return; }
+        if (ctx->gpr[29]._u16[0] != 0) { ctx->pc = 0x47A8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000047A8); }
         ctx->gpr[28] = spu_ls_read128(ctx, ctx->gpr[6]._u32[0] + 0x0);
         ctx->gpr[6] = spu_ai(ctx->gpr[6], 16);
         ctx->gpr[19] = spu_ceq(ctx->gpr[6], ctx->gpr[10]);
@@ -627,7 +635,7 @@ loc_00004764:
         ctx->gpr[20] = spu_nor(ctx->gpr[21], ctx->gpr[21]);
         ctx->gpr[3] = spu_sfi(ctx->gpr[20], 0);
         if (ctx->gpr[19]._u32[0] == 0) goto loc_00004764;
-        { ctx->pc = 0x47A8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_000047A8; return; }
+        { ctx->pc = 0x47A8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_000047A8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_000047A8(spu_context* ctx) {
@@ -659,10 +667,10 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000047B0(spu_context* ctx) {
         ctx->gpr[6] = spu_cwd(ctx->gpr[1], 12);
         ctx->gpr[83] = spu_shufb(ctx->gpr[3], ctx->gpr[4], ctx->gpr[6]);
         /* nop */;
-        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x4884; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004884; return; }
+        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x4884; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004884); }
         ctx->gpr[80] = spu_ai(ctx->gpr[7], 352);
         ctx->gpr[81] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4830; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004830; return; }
+        { ctx->pc = 0x4830; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004830); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000481C(spu_context* ctx) {
@@ -670,8 +678,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_0000481C(spu_context* ctx) {
         ctx->gpr[16] = spu_ls_read128(ctx, ctx->gpr[17]._u32[0] + 0x14E0);
         ctx->gpr[15] = spu_rotqby(ctx->gpr[16], ctx->gpr[17]);
         ctx->gpr[14] = spu_clgt(ctx->gpr[15], ctx->gpr[81]);
-        if (ctx->gpr[14]._u32[0] == 0) { ctx->pc = 0x4884; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004884; return; }
-        { ctx->pc = 0x4830; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004830; return; }
+        if (ctx->gpr[14]._u32[0] == 0) { ctx->pc = 0x4884; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004884); }
+        { ctx->pc = 0x4830; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004830); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004830(spu_context* ctx) {
@@ -689,18 +697,18 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004830(spu_context* ctx) {
         ctx->gpr[3] = spu_shlqbyi(ctx->gpr[83], 0);
         ctx->gpr[81] = spu_ai(ctx->gpr[81], 1);
         ctx->gpr[80] = spu_ai(ctx->gpr[80], 272);
-        if (ctx->gpr[7]._u16[0] != 0) { ctx->pc = 0x481C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000481C; return; }
+        if (ctx->gpr[7]._u16[0] != 0) { ctx->pc = 0x481C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000481C); }
         ctx->gpr[0] = spu_link(0x4870); { int32_t _si = (int32_t)ctx->image_id; ctx->host_depth++; jobmod_1bd28ed96cb8_ef08_spu_func_000041D0(ctx); spu_drain_call(ctx, 0x4870); ctx->host_depth--; spu_img_restore(ctx, _si); }
         ctx->gpr[13] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[12] = spu_xsbh(ctx->gpr[13]);
-        if (ctx->gpr[12]._u16[0] != 0) { ctx->pc = 0x481C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000481C; return; }
+        if (ctx->gpr[12]._u16[0] != 0) { ctx->pc = 0x481C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000481C); }
         ctx->gpr[3] = spu_il(1);
-        { ctx->pc = 0x4888; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004888; return; }
+        { ctx->pc = 0x4888; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004888); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004884(spu_context* ctx) {
         ctx->gpr[3] = spu_il(0);
-        { ctx->pc = 0x4888; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004888; return; }
+        { ctx->pc = 0x4888; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004888); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004888(spu_context* ctx) {
@@ -741,7 +749,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000048B8(spu_context* ctx) {
         /* nop */;
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x110, ctx->gpr[1]);
         ctx->gpr[1] = spu_ai(ctx->gpr[1], -272);
-        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x4BAC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC; return; }
+        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x4BAC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC); }
         ctx->gpr[87] = spu_ilhu(0x405);
         ctx->gpr[91] = spu_cwd(ctx->gpr[1], 12);
         ctx->gpr[88] = spu_ilhu(0x809);
@@ -752,26 +760,26 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_000048B8(spu_context* ctx) {
         ctx->gpr[88] = spu_iohl(ctx->gpr[88], 0xA0B);
         ctx->gpr[90] = spu_ori(ctx->gpr[90], 1);
         ctx->gpr[92] = spu_ila(0x10203);
-        { ctx->pc = 0x4960; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004960; return; }
+        { ctx->pc = 0x4960; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004960); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004944(spu_context* ctx) {
         ctx->gpr[40] = spu_il(3);
         ctx->gpr[39] = spu_shufb(ctx->gpr[40], ctx->gpr[13], ctx->gpr[14]);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[39]);
-        { ctx->pc = 0x4950; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004950; return; }
+        { ctx->pc = 0x4950; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004950); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004950(spu_context* ctx) {
         ctx->gpr[85] = spu_ai(ctx->gpr[85], 1);
         ctx->gpr[60] = spu_ceq(ctx->gpr[89], ctx->gpr[85]);
-        if (ctx->gpr[60]._u32[0] != 0) { ctx->pc = 0x4BAC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC; return; }
-        { ctx->pc = 0x495C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000495C; return; }
+        if (ctx->gpr[60]._u32[0] != 0) { ctx->pc = 0x4BAC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC); }
+        { ctx->pc = 0x495C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000495C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000495C(spu_context* ctx) {
         ctx->gpr[80] = spu_ai(ctx->gpr[80], 48);
-        { ctx->pc = 0x4960; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004960; return; }
+        { ctx->pc = 0x4960; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004960); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004960(spu_context* ctx) {
@@ -815,23 +823,23 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004960(spu_context* ctx) {
         ctx->gpr[5] = spu_rotqbyi(ctx->gpr[81], 4);
         ctx->gpr[4] = spu_fa(ctx->gpr[82], ctx->gpr[5]);
         ctx->gpr[3] = spu_fcgt(ctx->gpr[6], ctx->gpr[4]);
-        if (ctx->gpr[3]._u32[0] != 0) { ctx->pc = 0x4944; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004944; return; }
+        if (ctx->gpr[3]._u32[0] != 0) { ctx->pc = 0x4944; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004944); }
         ctx->gpr[42] = spu_rotqbyi(ctx->gpr[13], 11);
         ctx->gpr[3] = spu_rotqbyi(ctx->gpr[13], 9);
         ctx->gpr[41] = spu_ceqbi(ctx->gpr[42], 0);
         ctx->gpr[10] = spu_ori(ctx->gpr[3], 0);
         ctx->gpr[14] = spu_xsbh(ctx->gpr[41]);
         /* nop */;
-        if (ctx->gpr[14]._u16[0] == 0) { ctx->pc = 0x4A2C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004A2C; return; }
+        if (ctx->gpr[14]._u16[0] == 0) { ctx->pc = 0x4A2C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004A2C); }
         ctx->gpr[43] = spu_andi(ctx->gpr[3], 10);
         ctx->gpr[10] = spu_shlqbyi(ctx->gpr[3], 0);
-        if (ctx->gpr[43]._u32[0] != 0) { ctx->pc = 0x4C80; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004C80; return; }
-        { ctx->pc = 0x4A2C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004A2C; return; }
+        if (ctx->gpr[43]._u32[0] != 0) { ctx->pc = 0x4C80; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004C80); }
+        { ctx->pc = 0x4A2C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004A2C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004A2C(spu_context* ctx) {
         ctx->gpr[84] = spu_il(0);
-        { ctx->pc = 0x4A30; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004A30; return; }
+        { ctx->pc = 0x4A30; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004A30); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004A30(spu_context* ctx) {
@@ -870,20 +878,20 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004A30(spu_context* ctx) {
         ctx->gpr[46] = spu_shufb(ctx->gpr[47], ctx->gpr[48], ctx->gpr[49]);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[46]);
         /* nop */;
-        if (ctx->gpr[45]._u16[0] == 0) { ctx->pc = 0x4BF8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004BF8; return; }
-        { ctx->pc = 0x4AC0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004AC0; return; }
+        if (ctx->gpr[45]._u16[0] == 0) { ctx->pc = 0x4BF8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004BF8); }
+        { ctx->pc = 0x4AC0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004AC0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004AC0(spu_context* ctx) {
         ctx->gpr[4] = spu_andi(ctx->gpr[10], 2);
         ctx->gpr[83] = spu_fsmbi(0x0);
-        if (ctx->gpr[4]._u32[0] != 0) { ctx->pc = 0x4C40; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004C40; return; }
-        { ctx->pc = 0x4ACC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC; return; }
+        if (ctx->gpr[4]._u32[0] != 0) { ctx->pc = 0x4C40; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004C40); }
+        { ctx->pc = 0x4ACC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC(spu_context* ctx) {
         ctx->gpr[86] = spu_il(0);
-        { ctx->pc = 0x4AD0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0; return; }
+        { ctx->pc = 0x4AD0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0(spu_context* ctx) {
@@ -904,8 +912,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0(spu_context* ctx) {
         ctx->gpr[20] = spu_ceqi(ctx->gpr[21], 0);
         ctx->gpr[18] = spu_nor(ctx->gpr[20], ctx->gpr[20]);
         ctx->gpr[17] = spu_or(ctx->gpr[19], ctx->gpr[18]);
-        if (ctx->gpr[17]._u16[0] == 0) { ctx->pc = 0x4CB0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004CB0; return; }
-        { ctx->pc = 0x4B18; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004B18; return; }
+        if (ctx->gpr[17]._u16[0] == 0) { ctx->pc = 0x4CB0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004CB0); }
+        { ctx->pc = 0x4B18; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004B18); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004B18(spu_context* ctx) {
@@ -928,7 +936,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004B18(spu_context* ctx) {
         ctx->gpr[42] = spu_ceqi(ctx->gpr[43], 0);
         ctx->gpr[14] = spu_nor(ctx->gpr[42], ctx->gpr[42]);
         ctx->gpr[40] = spu_or(ctx->gpr[41], ctx->gpr[14]);
-        if (ctx->gpr[40]._u16[0] != 0) { ctx->pc = 0x4950; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004950; return; }
+        if (ctx->gpr[40]._u16[0] != 0) { ctx->pc = 0x4950; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004950); }
         ctx->gpr[3] = spu_ori(ctx->gpr[81], 0);
         ctx->gpr[4] = spu_shlqbyi(ctx->gpr[82], 0);
         ctx->gpr[5] = spu_ori(ctx->gpr[84], 0);
@@ -936,7 +944,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004B18(spu_context* ctx) {
         /* branch hint (ignored) */;
         ctx->gpr[82] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[81] = spu_xsbh(ctx->gpr[82]);
-        if (ctx->gpr[81]._u16[0] != 0) { ctx->pc = 0x4950; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004950; return; }
+        if (ctx->gpr[81]._u16[0] != 0) { ctx->pc = 0x4950; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004950); }
         ctx->gpr[85] = spu_ai(ctx->gpr[85], 1);
         ctx->gpr[59] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[57] = spu_cbd(ctx->gpr[1], 13);
@@ -945,8 +953,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004B18(spu_context* ctx) {
         ctx->gpr[56] = spu_ori(ctx->gpr[58], 2);
         ctx->gpr[84] = spu_shufb(ctx->gpr[56], ctx->gpr[59], ctx->gpr[57]);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[84]);
-        if (ctx->gpr[60]._u32[0] == 0) { ctx->pc = 0x495C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000495C; return; }
-        { ctx->pc = 0x4BAC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC; return; }
+        if (ctx->gpr[60]._u32[0] == 0) { ctx->pc = 0x495C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000495C); }
+        { ctx->pc = 0x4BAC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004BAC(spu_context* ctx) {
@@ -979,7 +987,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004BF8(spu_context* ctx) {
         ctx->gpr[77] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[76] = spu_xsbh(ctx->gpr[77]);
         /* nop */;
-        if (ctx->gpr[76]._u16[0] == 0) { ctx->pc = 0x4CA0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004CA0; return; }
+        if (ctx->gpr[76]._u16[0] == 0) { ctx->pc = 0x4CA0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004CA0); }
         ctx->gpr[83] = spu_il(1);
         ctx->gpr[6] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[3] = spu_cbd(ctx->gpr[1], 13);
@@ -989,8 +997,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004BF8(spu_context* ctx) {
         ctx->gpr[10] = spu_rotqbyi(ctx->gpr[78], 9);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[78]);
         ctx->gpr[4] = spu_andi(ctx->gpr[10], 2);
-        if (ctx->gpr[4]._u32[0] == 0) { ctx->pc = 0x4ACC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC; return; }
-        { ctx->pc = 0x4C40; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004C40; return; }
+        if (ctx->gpr[4]._u32[0] == 0) { ctx->pc = 0x4ACC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC); }
+        { ctx->pc = 0x4C40; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004C40); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004C40(spu_context* ctx) {
@@ -1001,7 +1009,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004C40(spu_context* ctx) {
         /* branch hint (ignored) */;
         ctx->gpr[7] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[5] = spu_xsbh(ctx->gpr[7]);
-        if (ctx->gpr[5]._u16[0] == 0) { ctx->pc = 0x4ACC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC; return; }
+        if (ctx->gpr[5]._u16[0] == 0) { ctx->pc = 0x4ACC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ACC); }
         ctx->gpr[86] = spu_il(1);
         ctx->gpr[16] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[15] = spu_cbd(ctx->gpr[1], 13);
@@ -1009,7 +1017,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004C40(spu_context* ctx) {
         ctx->gpr[11] = spu_ori(ctx->gpr[12], 2);
         ctx->gpr[8] = spu_shufb(ctx->gpr[11], ctx->gpr[16], ctx->gpr[15]);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[8]);
-        { ctx->pc = 0x4AD0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0; return; }
+        { ctx->pc = 0x4AD0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004AD0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004C80(spu_context* ctx) {
@@ -1020,14 +1028,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004C80(spu_context* ctx) {
         ctx->gpr[44] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[84] = spu_ori(ctx->gpr[3], 0);
         ctx->gpr[10] = spu_rotqbyi(ctx->gpr[44], 9);
-        { ctx->pc = 0x4A30; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004A30; return; }
+        { ctx->pc = 0x4A30; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004A30); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004CA0(spu_context* ctx) {
         ctx->gpr[83] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[10] = spu_rotqbyi(ctx->gpr[83], 9);
         /* nop */;
-        { ctx->pc = 0x4AC0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004AC0; return; }
+        { ctx->pc = 0x4AC0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004AC0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004CB0(spu_context* ctx) {
@@ -1038,14 +1046,14 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004CB0(spu_context* ctx) {
         /* branch hint (ignored) */;
         ctx->gpr[34] = spu_ceqbi(ctx->gpr[3], 0);
         ctx->gpr[33] = spu_xsbh(ctx->gpr[34]);
-        if (ctx->gpr[33]._u16[0] != 0) { ctx->pc = 0x4B18; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004B18; return; }
+        if (ctx->gpr[33]._u16[0] != 0) { ctx->pc = 0x4B18; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004B18); }
         ctx->gpr[39] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x20);
         ctx->gpr[13] = spu_cbd(ctx->gpr[1], 13);
         ctx->gpr[38] = spu_rotqbyi(ctx->gpr[39], 10);
         ctx->gpr[37] = spu_ori(ctx->gpr[38], 1);
         ctx->gpr[35] = spu_shufb(ctx->gpr[37], ctx->gpr[39], ctx->gpr[13]);
         spu_ls_write128(ctx, ctx->gpr[80]._u32[0] + 0x20, ctx->gpr[35]);
-        { ctx->pc = 0x4B18; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004B18; return; }
+        { ctx->pc = 0x4B18; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004B18); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004CF0(spu_context* ctx) {
@@ -1059,8 +1067,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004CF0(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x70, ctx->gpr[86]);
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0xB0, ctx->gpr[1]);
         ctx->gpr[1] = spu_ai(ctx->gpr[1], -176);
-        ctx->gpr[2] = spu_link(0x4D1C); { ctx->pc = 0x4D1C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C; return; }
-        { ctx->pc = 0x4D1C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C; return; }
+        ctx->gpr[2] = spu_link(0x4D1C); { ctx->pc = 0x4D1C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C); }
+        { ctx->pc = 0x4D1C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C(spu_context* ctx) {
@@ -1070,72 +1078,72 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004D1C(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D24(spu_context* ctx) {
         ctx->gpr[37] = spu_ls_read128(ctx, 0x5090);
-        { ctx->pc = 0x4D28; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D28; return; }
+        { ctx->pc = 0x4D28; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D28); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D28(spu_context* ctx) {
         ctx->gpr[85] = spu_il(52);
-        { ctx->pc = 0x4D2C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D2C; return; }
+        { ctx->pc = 0x4D2C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D2C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D2C(spu_context* ctx) {
         ctx->gpr[3] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4D30; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D30; return; }
+        { ctx->pc = 0x4D30; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D30); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D30(spu_context* ctx) {
         ctx->gpr[4] = spu_il(1);
-        { ctx->pc = 0x4D34; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D34; return; }
+        { ctx->pc = 0x4D34; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D34); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D34(spu_context* ctx) {
         ctx->gpr[5] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4D38; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D38; return; }
+        { ctx->pc = 0x4D38; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D38); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D38(spu_context* ctx) {
         ctx->gpr[6] = spu_il(0);
-        { ctx->pc = 0x4D3C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D3C; return; }
+        { ctx->pc = 0x4D3C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D3C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D3C(spu_context* ctx) {
         /* nop */;
-        { ctx->pc = 0x4D40; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D40; return; }
+        { ctx->pc = 0x4D40; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D40); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D40(spu_context* ctx) {
         ctx->gpr[36] = spu_ai(ctx->gpr[37], 52);
-        { ctx->pc = 0x4D44; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D44; return; }
+        { ctx->pc = 0x4D44; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D44); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D44(spu_context* ctx) {
         ctx->gpr[35] = spu_ls_read128(ctx, ctx->gpr[37]._u32[0] + ctx->gpr[85]._u32[0]);
-        { ctx->pc = 0x4D48; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D48; return; }
+        { ctx->pc = 0x4D48; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D48); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D48(spu_context* ctx) {
         ctx->gpr[34] = spu_rotqby(ctx->gpr[35], ctx->gpr[36]);
-        { ctx->pc = 0x4D4C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D4C; return; }
+        { ctx->pc = 0x4D4C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D4C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D4C(spu_context* ctx) {
         { uint32_t _tg = ctx->gpr[34]._u32[0]; ctx->gpr[0] = spu_link(0x4D50); int32_t _si = (int32_t)ctx->image_id; ctx->pc = _tg; ctx->host_depth++; spu_indirect_branch(ctx); spu_drain_call(ctx, 0x4D50); ctx->host_depth--; spu_img_restore(ctx, _si); }
-        { ctx->pc = 0x4D50; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D50; return; }
+        { ctx->pc = 0x4D50; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D50); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D50(spu_context* ctx) {
         ctx->gpr[81] = spu_ori(ctx->gpr[3], 0);
-        { ctx->pc = 0x4D54; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D54; return; }
+        { ctx->pc = 0x4D54; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D54); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D54(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4D58); { ctx->pc = 0x4D58; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D58; return; }
-        { ctx->pc = 0x4D58; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D58; return; }
+        ctx->gpr[2] = spu_link(0x4D58); { ctx->pc = 0x4D58; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D58); }
+        { ctx->pc = 0x4D58; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D58); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D58(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4D5C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D5C; return; }
+        { ctx->pc = 0x4D5C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D5C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D5C(spu_context* ctx) {
@@ -1143,13 +1151,13 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004D5C(spu_context* ctx) {
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D60(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4D64); { ctx->pc = 0x4D64; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D64; return; }
-        { ctx->pc = 0x4D64; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D64; return; }
+        ctx->gpr[2] = spu_link(0x4D64); { ctx->pc = 0x4D64; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D64); }
+        { ctx->pc = 0x4D64; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D64); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D64(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4D68; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D68; return; }
+        { ctx->pc = 0x4D68; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D68); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D68(spu_context* ctx) {
@@ -1158,62 +1166,62 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004D68(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D6C(spu_context* ctx) {
         ctx->gpr[33] = spu_ls_read128(ctx, 0x5090);
-        { ctx->pc = 0x4D70; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D70; return; }
+        { ctx->pc = 0x4D70; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D70); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D70(spu_context* ctx) {
         ctx->gpr[3] = spu_il(0);
-        { ctx->pc = 0x4D74; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D74; return; }
+        { ctx->pc = 0x4D74; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D74); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D74(spu_context* ctx) {
         ctx->gpr[5] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4D78; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D78; return; }
+        { ctx->pc = 0x4D78; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D78); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D78(spu_context* ctx) {
         ctx->gpr[4] = spu_il(2);
-        { ctx->pc = 0x4D7C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D7C; return; }
+        { ctx->pc = 0x4D7C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D7C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D7C(spu_context* ctx) {
         ctx->gpr[6] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4D80; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D80; return; }
+        { ctx->pc = 0x4D80; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D80); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D80(spu_context* ctx) {
         ctx->gpr[32] = spu_ai(ctx->gpr[33], 52);
-        { ctx->pc = 0x4D84; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D84; return; }
+        { ctx->pc = 0x4D84; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D84); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D84(spu_context* ctx) {
         ctx->gpr[31] = spu_ls_read128(ctx, ctx->gpr[33]._u32[0] + ctx->gpr[85]._u32[0]);
-        { ctx->pc = 0x4D88; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D88; return; }
+        { ctx->pc = 0x4D88; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D88); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D88(spu_context* ctx) {
         ctx->gpr[30] = spu_rotqby(ctx->gpr[31], ctx->gpr[32]);
-        { ctx->pc = 0x4D8C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D8C; return; }
+        { ctx->pc = 0x4D8C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D8C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D8C(spu_context* ctx) {
         { uint32_t _tg = ctx->gpr[30]._u32[0]; ctx->gpr[0] = spu_link(0x4D90); int32_t _si = (int32_t)ctx->image_id; ctx->pc = _tg; ctx->host_depth++; spu_indirect_branch(ctx); spu_drain_call(ctx, 0x4D90); ctx->host_depth--; spu_img_restore(ctx, _si); }
-        { ctx->pc = 0x4D90; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D90; return; }
+        { ctx->pc = 0x4D90; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D90); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D90(spu_context* ctx) {
         ctx->gpr[82] = spu_ori(ctx->gpr[3], 0);
-        { ctx->pc = 0x4D94; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D94; return; }
+        { ctx->pc = 0x4D94; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D94); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D94(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4D98); { ctx->pc = 0x4D98; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D98; return; }
-        { ctx->pc = 0x4D98; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D98; return; }
+        ctx->gpr[2] = spu_link(0x4D98); { ctx->pc = 0x4D98; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D98); }
+        { ctx->pc = 0x4D98; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D98); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D98(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4D9C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004D9C; return; }
+        { ctx->pc = 0x4D9C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004D9C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004D9C(spu_context* ctx) {
@@ -1221,13 +1229,13 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004D9C(spu_context* ctx) {
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DA0(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4DA4); { ctx->pc = 0x4DA4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DA4; return; }
-        { ctx->pc = 0x4DA4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DA4; return; }
+        ctx->gpr[2] = spu_link(0x4DA4); { ctx->pc = 0x4DA4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DA4); }
+        { ctx->pc = 0x4DA4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DA4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DA4(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4DA8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DA8; return; }
+        { ctx->pc = 0x4DA8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DA8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DA8(spu_context* ctx) {
@@ -1236,62 +1244,62 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004DA8(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DAC(spu_context* ctx) {
         ctx->gpr[29] = spu_ls_read128(ctx, 0x5090);
-        { ctx->pc = 0x4DB0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DB0; return; }
+        { ctx->pc = 0x4DB0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DB0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DB0(spu_context* ctx) {
         ctx->gpr[3] = spu_il(0);
-        { ctx->pc = 0x4DB4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DB4; return; }
+        { ctx->pc = 0x4DB4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DB4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DB4(spu_context* ctx) {
         ctx->gpr[5] = spu_fsmbi(0x0);
-        { ctx->pc = 0x4DB8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DB8; return; }
+        { ctx->pc = 0x4DB8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DB8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DB8(spu_context* ctx) {
         ctx->gpr[4] = spu_il(3);
-        { ctx->pc = 0x4DBC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DBC; return; }
+        { ctx->pc = 0x4DBC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DBC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DBC(spu_context* ctx) {
         ctx->gpr[6] = spu_il(1);
-        { ctx->pc = 0x4DC0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DC0; return; }
+        { ctx->pc = 0x4DC0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DC0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DC0(spu_context* ctx) {
         ctx->gpr[28] = spu_ai(ctx->gpr[29], 52);
-        { ctx->pc = 0x4DC4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DC4; return; }
+        { ctx->pc = 0x4DC4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DC4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DC4(spu_context* ctx) {
         ctx->gpr[27] = spu_ls_read128(ctx, ctx->gpr[29]._u32[0] + ctx->gpr[85]._u32[0]);
-        { ctx->pc = 0x4DC8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DC8; return; }
+        { ctx->pc = 0x4DC8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DC8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DC8(spu_context* ctx) {
         ctx->gpr[26] = spu_rotqby(ctx->gpr[27], ctx->gpr[28]);
-        { ctx->pc = 0x4DCC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DCC; return; }
+        { ctx->pc = 0x4DCC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DCC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DCC(spu_context* ctx) {
         { uint32_t _tg = ctx->gpr[26]._u32[0]; ctx->gpr[0] = spu_link(0x4DD0); int32_t _si = (int32_t)ctx->image_id; ctx->pc = _tg; ctx->host_depth++; spu_indirect_branch(ctx); spu_drain_call(ctx, 0x4DD0); ctx->host_depth--; spu_img_restore(ctx, _si); }
-        { ctx->pc = 0x4DD0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DD0; return; }
+        { ctx->pc = 0x4DD0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DD0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DD0(spu_context* ctx) {
         ctx->gpr[83] = spu_ori(ctx->gpr[3], 0);
-        { ctx->pc = 0x4DD4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DD4; return; }
+        { ctx->pc = 0x4DD4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DD4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DD4(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4DD8); { ctx->pc = 0x4DD8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DD8; return; }
-        { ctx->pc = 0x4DD8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DD8; return; }
+        ctx->gpr[2] = spu_link(0x4DD8); { ctx->pc = 0x4DD8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DD8); }
+        { ctx->pc = 0x4DD8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DD8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DD8(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4DDC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DDC; return; }
+        { ctx->pc = 0x4DDC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DDC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DDC(spu_context* ctx) {
@@ -1300,62 +1308,62 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004DDC(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DE0(spu_context* ctx) {
         ctx->gpr[25] = spu_ls_read128(ctx, 0x5090);
-        { ctx->pc = 0x4DE4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DE4; return; }
+        { ctx->pc = 0x4DE4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DE4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DE4(spu_context* ctx) {
         ctx->gpr[23] = spu_il(1);
-        { ctx->pc = 0x4DE8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DE8; return; }
+        { ctx->pc = 0x4DE8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DE8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DE8(spu_context* ctx) {
         ctx->gpr[24] = spu_ls_read128(ctx, ctx->gpr[25]._u32[0] + 0x20);
-        { ctx->pc = 0x4DEC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DEC; return; }
+        { ctx->pc = 0x4DEC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DEC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DEC(spu_context* ctx) {
         ctx->gpr[22] = spu_ls_read128(ctx, ctx->gpr[24]._u32[0] + 0x0);
-        { ctx->pc = 0x4DF0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DF0; return; }
+        { ctx->pc = 0x4DF0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DF0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DF0(spu_context* ctx) {
         ctx->gpr[86] = spu_ori(ctx->gpr[22], 0);
-        { ctx->pc = 0x4DF4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DF4; return; }
+        { ctx->pc = 0x4DF4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DF4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DF4(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + 0x20, ctx->gpr[22]);
-        { ctx->pc = 0x4DF8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DF8; return; }
+        { ctx->pc = 0x4DF8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DF8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DF8(spu_context* ctx) {
         ctx->gpr[21] = spu_ls_read128(ctx, ctx->gpr[24]._u32[0] + 0x10);
-        { ctx->pc = 0x4DFC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004DFC; return; }
+        { ctx->pc = 0x4DFC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004DFC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004DFC(spu_context* ctx) {
         spu_ls_write128(ctx, 0x50A0, ctx->gpr[23]);
-        { ctx->pc = 0x4E00; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E00; return; }
+        { ctx->pc = 0x4E00; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E00); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E00(spu_context* ctx) {
         ctx->gpr[85] = spu_ori(ctx->gpr[21], 0);
-        { ctx->pc = 0x4E04; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E04; return; }
+        { ctx->pc = 0x4E04; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E04); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E04(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + 0x30, ctx->gpr[21]);
-        { ctx->pc = 0x4E08; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E08; return; }
+        { ctx->pc = 0x4E08; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E08); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E08(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4E0C); { ctx->pc = 0x4E0C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E0C; return; }
-        { ctx->pc = 0x4E0C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E0C; return; }
+        ctx->gpr[2] = spu_link(0x4E0C); { ctx->pc = 0x4E0C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E0C); }
+        { ctx->pc = 0x4E0C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E0C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E0C(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4E10; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E10; return; }
+        { ctx->pc = 0x4E10; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E10); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E10(spu_context* ctx) {
@@ -1364,52 +1372,52 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004E10(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E14(spu_context* ctx) {
         ctx->gpr[19] = spu_ls_read128(ctx, 0x5090);
-        { ctx->pc = 0x4E18; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E18; return; }
+        { ctx->pc = 0x4E18; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E18); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E18(spu_context* ctx) {
         ctx->gpr[20] = spu_il(68);
-        { ctx->pc = 0x4E1C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E1C; return; }
+        { ctx->pc = 0x4E1C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E1C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E1C(spu_context* ctx) {
         /* nop */;
-        { ctx->pc = 0x4E20; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E20; return; }
+        { ctx->pc = 0x4E20; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E20); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E20(spu_context* ctx) {
         ctx->gpr[18] = spu_ai(ctx->gpr[19], 68);
-        { ctx->pc = 0x4E24; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E24; return; }
+        { ctx->pc = 0x4E24; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E24); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E24(spu_context* ctx) {
         ctx->gpr[17] = spu_ls_read128(ctx, ctx->gpr[19]._u32[0] + ctx->gpr[20]._u32[0]);
-        { ctx->pc = 0x4E28; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E28; return; }
+        { ctx->pc = 0x4E28; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E28); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E28(spu_context* ctx) {
         ctx->gpr[16] = spu_rotqby(ctx->gpr[17], ctx->gpr[18]);
-        { ctx->pc = 0x4E2C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E2C; return; }
+        { ctx->pc = 0x4E2C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E2C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E2C(spu_context* ctx) {
         { uint32_t _tg = ctx->gpr[16]._u32[0]; ctx->gpr[0] = spu_link(0x4E30); int32_t _si = (int32_t)ctx->image_id; ctx->pc = _tg; ctx->host_depth++; spu_indirect_branch(ctx); spu_drain_call(ctx, 0x4E30); ctx->host_depth--; spu_img_restore(ctx, _si); }
-        { ctx->pc = 0x4E30; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E30; return; }
+        { ctx->pc = 0x4E30; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E30); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E30(spu_context* ctx) {
         /* branch hint (ignored) */;
-        { ctx->pc = 0x4E34; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E34; return; }
+        { ctx->pc = 0x4E34; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E34); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E34(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4E38); { ctx->pc = 0x4E38; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E38; return; }
-        { ctx->pc = 0x4E38; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E38; return; }
+        ctx->gpr[2] = spu_link(0x4E38); { ctx->pc = 0x4E38; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E38); }
+        { ctx->pc = 0x4E38; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E38); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E38(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4E3C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E3C; return; }
+        { ctx->pc = 0x4E3C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E3C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E3C(spu_context* ctx) {
@@ -1418,82 +1426,82 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004E3C(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E40(spu_context* ctx) {
         ctx->gpr[84] = spu_ila(0xFFFF);
-        { ctx->pc = 0x4E44; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E44; return; }
+        { ctx->pc = 0x4E44; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E44); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E44(spu_context* ctx) {
         /* nop */;
-        { ctx->pc = 0x4E48; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E48; return; }
+        { ctx->pc = 0x4E48; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E48); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E48(spu_context* ctx) {
         ctx->gpr[3] = spu_ori(ctx->gpr[86], 0);
-        { ctx->pc = 0x4E4C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E4C; return; }
+        { ctx->pc = 0x4E4C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E4C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E4C(spu_context* ctx) {
         ctx->gpr[15] = spu_shlqbyi(ctx->gpr[81], 4);
-        { ctx->pc = 0x4E50; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E50; return; }
+        { ctx->pc = 0x4E50; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E50); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E50(spu_context* ctx) {
         ctx->gpr[14] = spu_shlqbyi(ctx->gpr[82], 4);
-        { ctx->pc = 0x4E54; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E54; return; }
+        { ctx->pc = 0x4E54; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E54); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E54(spu_context* ctx) {
         ctx->gpr[13] = spu_shlqbyi(ctx->gpr[83], 4);
-        { ctx->pc = 0x4E58; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E58; return; }
+        { ctx->pc = 0x4E58; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E58); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E58(spu_context* ctx) {
         ctx->gpr[83] = spu_and(ctx->gpr[83], ctx->gpr[84]);
-        { ctx->pc = 0x4E5C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E5C; return; }
+        { ctx->pc = 0x4E5C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E5C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E5C(spu_context* ctx) {
         ctx->gpr[12] = spu_rotmi(ctx->gpr[15], -16);
-        { ctx->pc = 0x4E60; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E60; return; }
+        { ctx->pc = 0x4E60; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E60); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E60(spu_context* ctx) {
         ctx->gpr[11] = spu_rotmi(ctx->gpr[14], -16);
-        { ctx->pc = 0x4E64; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E64; return; }
+        { ctx->pc = 0x4E64; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E64); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E64(spu_context* ctx) {
         ctx->gpr[9] = spu_rotmi(ctx->gpr[13], -16);
-        { ctx->pc = 0x4E68; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E68; return; }
+        { ctx->pc = 0x4E68; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E68); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E68(spu_context* ctx) {
         ctx->gpr[10] = spu_and(ctx->gpr[12], ctx->gpr[84]);
-        { ctx->pc = 0x4E6C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E6C; return; }
+        { ctx->pc = 0x4E6C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E6C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E6C(spu_context* ctx) {
         ctx->gpr[8] = spu_and(ctx->gpr[11], ctx->gpr[84]);
-        { ctx->pc = 0x4E70; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E70; return; }
+        { ctx->pc = 0x4E70; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E70); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E70(spu_context* ctx) {
         ctx->gpr[6] = spu_shli(ctx->gpr[10], 2);
-        { ctx->pc = 0x4E74; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E74; return; }
+        { ctx->pc = 0x4E74; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E74); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E74(spu_context* ctx) {
         ctx->gpr[7] = spu_and(ctx->gpr[9], ctx->gpr[84]);
-        { ctx->pc = 0x4E78; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E78; return; }
+        { ctx->pc = 0x4E78; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E78); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E78(spu_context* ctx) {
         ctx->gpr[82] = spu_shli(ctx->gpr[8], 2);
-        { ctx->pc = 0x4E7C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E7C; return; }
+        { ctx->pc = 0x4E7C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E7C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E7C(spu_context* ctx) {
         ctx->gpr[80] = spu_shli(ctx->gpr[7], 2);
-        { ctx->pc = 0x4E80; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004E80; return; }
+        { ctx->pc = 0x4E80; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004E80); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004E80(spu_context* ctx) {
@@ -1504,8 +1512,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004E80(spu_context* ctx) {
         ctx->gpr[4] = spu_ori(ctx->gpr[80], 0);
         spu_ls_write128(ctx, 0x50B0, ctx->gpr[81]);
         ctx->gpr[0] = spu_link(0x4E9C); { int32_t _si = (int32_t)ctx->image_id; ctx->host_depth++; jobmod_1bd28ed96cb8_ef08_spu_func_000048B8(ctx); spu_drain_call(ctx, 0x4E9C); ctx->host_depth--; spu_img_restore(ctx, _si); }
-        ctx->gpr[2] = spu_link(0x4EA0); { ctx->pc = 0x4EA0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0; return; }
-        { ctx->pc = 0x4EA0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0; return; }
+        ctx->gpr[2] = spu_link(0x4EA0); { ctx->pc = 0x4EA0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0); }
+        { ctx->pc = 0x4EA0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0(spu_context* ctx) {
@@ -1515,62 +1523,62 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004EA0(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EA8(spu_context* ctx) {
         ctx->gpr[2] = spu_il(32);
-        { ctx->pc = 0x4EAC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EAC; return; }
+        { ctx->pc = 0x4EAC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EAC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EAC(spu_context* ctx) {
         /* nop */;
-        { ctx->pc = 0x4EB0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EB0; return; }
+        { ctx->pc = 0x4EB0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EB0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EB0(spu_context* ctx) {
         ctx->gpr[5] = spu_a(ctx->gpr[86], ctx->gpr[86]);
-        { ctx->pc = 0x4EB4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EB4; return; }
+        { ctx->pc = 0x4EB4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EB4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EB4(spu_context* ctx) {
         spu_wrch(ctx, MFC_LSA, ctx->gpr[80]);
-        { ctx->pc = 0x4EB8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EB8; return; }
+        { ctx->pc = 0x4EB8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EB8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EB8(spu_context* ctx) {
         spu_wrch(ctx, MFC_EAL, ctx->gpr[85]);
-        { ctx->pc = 0x4EBC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EBC; return; }
+        { ctx->pc = 0x4EBC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EBC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EBC(spu_context* ctx) {
         ctx->gpr[4] = spu_a(ctx->gpr[5], ctx->gpr[86]);
-        { ctx->pc = 0x4EC0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EC0; return; }
+        { ctx->pc = 0x4EC0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EC0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EC0(spu_context* ctx) {
         ctx->gpr[3] = spu_shli(ctx->gpr[4], 4);
-        { ctx->pc = 0x4EC4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EC4; return; }
+        { ctx->pc = 0x4EC4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EC4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EC4(spu_context* ctx) {
         spu_wrch(ctx, MFC_Size, ctx->gpr[3]);
-        { ctx->pc = 0x4EC8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EC8; return; }
+        { ctx->pc = 0x4EC8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EC8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EC8(spu_context* ctx) {
         spu_wrch(ctx, MFC_TagID, ctx->gpr[83]);
-        { ctx->pc = 0x4ECC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ECC; return; }
+        { ctx->pc = 0x4ECC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ECC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004ECC(spu_context* ctx) {
         spu_wrch(ctx, MFC_Cmd, ctx->gpr[2]);
-        { ctx->pc = 0x4ED0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ED0; return; }
+        { ctx->pc = 0x4ED0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ED0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004ED0(spu_context* ctx) {
-        ctx->gpr[2] = spu_link(0x4ED4); { ctx->pc = 0x4ED4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ED4; return; }
-        { ctx->pc = 0x4ED4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ED4; return; }
+        ctx->gpr[2] = spu_link(0x4ED4); { ctx->pc = 0x4ED4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ED4); }
+        { ctx->pc = 0x4ED4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ED4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004ED4(spu_context* ctx) {
         ctx->gpr[2] = spu_ai(ctx->gpr[2], 8);
-        { ctx->pc = 0x4ED8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004ED8; return; }
+        { ctx->pc = 0x4ED8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004ED8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004ED8(spu_context* ctx) {
@@ -1579,52 +1587,52 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004ED8(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EDC(spu_context* ctx) {
         ctx->gpr[0] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + 0xC0);
-        { ctx->pc = 0x4EE0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EE0; return; }
+        { ctx->pc = 0x4EE0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EE0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EE0(spu_context* ctx) {
         /* branch hint (ignored) */;
-        { ctx->pc = 0x4EE4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EE4; return; }
+        { ctx->pc = 0x4EE4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EE4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EE4(spu_context* ctx) {
         ctx->gpr[1] = spu_ai(ctx->gpr[1], 176);
-        { ctx->pc = 0x4EE8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EE8; return; }
+        { ctx->pc = 0x4EE8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EE8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EE8(spu_context* ctx) {
         ctx->gpr[80] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x10);
-        { ctx->pc = 0x4EEC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EEC; return; }
+        { ctx->pc = 0x4EEC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EEC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EEC(spu_context* ctx) {
         ctx->gpr[81] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x20);
-        { ctx->pc = 0x4EF0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EF0; return; }
+        { ctx->pc = 0x4EF0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EF0); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EF0(spu_context* ctx) {
         ctx->gpr[82] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x30);
-        { ctx->pc = 0x4EF4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EF4; return; }
+        { ctx->pc = 0x4EF4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EF4); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EF4(spu_context* ctx) {
         ctx->gpr[83] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x40);
-        { ctx->pc = 0x4EF8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EF8; return; }
+        { ctx->pc = 0x4EF8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EF8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EF8(spu_context* ctx) {
         ctx->gpr[84] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x50);
-        { ctx->pc = 0x4EFC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004EFC; return; }
+        { ctx->pc = 0x4EFC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004EFC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004EFC(spu_context* ctx) {
         ctx->gpr[85] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x60);
-        { ctx->pc = 0x4F00; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F00; return; }
+        { ctx->pc = 0x4F00; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F00); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F00(spu_context* ctx) {
         ctx->gpr[86] = spu_ls_read128(ctx, ctx->gpr[1]._u32[0] + -0x70);
-        { ctx->pc = 0x4F04; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F04; return; }
+        { ctx->pc = 0x4F04; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F04); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F04(spu_context* ctx) {
@@ -1633,27 +1641,27 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004F04(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F08(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x10, ctx->gpr[80]);
-        { ctx->pc = 0x4F0C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F0C; return; }
+        { ctx->pc = 0x4F0C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F0C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F0C(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x20, ctx->gpr[81]);
-        { ctx->pc = 0x4F10; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F10; return; }
+        { ctx->pc = 0x4F10; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F10); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F10(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x30, ctx->gpr[82]);
-        { ctx->pc = 0x4F14; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F14; return; }
+        { ctx->pc = 0x4F14; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F14); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F14(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x40, ctx->gpr[126]);
-        { ctx->pc = 0x4F18; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F18; return; }
+        { ctx->pc = 0x4F18; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F18); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F18(spu_context* ctx) {
         spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + 0x10, ctx->gpr[0]);
-        { ctx->pc = 0x4F1C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F1C; return; }
+        { ctx->pc = 0x4F1C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F1C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F1C(spu_context* ctx) {
@@ -1665,8 +1673,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004F1C(spu_context* ctx) {
         ctx->gpr[5] = spu_il(0);
         spu_ls_write128(ctx, 0x50A0, ctx->gpr[5]);
         ctx->gpr[2] = spu_ila(0x4F40);
-        ctx->gpr[126] = spu_link(0x4F40); { ctx->pc = 0x4F40; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F40; return; }
-        { ctx->pc = 0x4F40; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F40; return; }
+        ctx->gpr[126] = spu_link(0x4F40); { ctx->pc = 0x4F40; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F40); }
+        { ctx->pc = 0x4F40; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F40); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F40(spu_context* ctx) {
@@ -1674,8 +1682,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004F40(spu_context* ctx) {
         ctx->gpr[3] = spu_ila(0x50B0);
         ctx->gpr[4] = spu_ila(0x50E0);
         ctx->gpr[2] = spu_clgt(ctx->gpr[4], ctx->gpr[3]);
-        if (ctx->gpr[2]._u32[0] != 0) { ctx->pc = 0x4FF4; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004FF4; return; }
-        { ctx->pc = 0x4F54; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F54; return; }
+        if (ctx->gpr[2]._u32[0] != 0) { ctx->pc = 0x4FF4; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004FF4); }
+        { ctx->pc = 0x4F54; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F54); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F54(spu_context* ctx) {
@@ -1684,8 +1692,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004F54(spu_context* ctx) {
         ctx->gpr[7] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x0);
         ctx->gpr[3] = spu_rotqby(ctx->gpr[7], ctx->gpr[80]);
         ctx->gpr[2] = spu_ceqi(ctx->gpr[3], -1);
-        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x500C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000500C; return; }
-        { ctx->pc = 0x4F6C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C; return; }
+        if (ctx->gpr[2]._u32[0] == 0) { ctx->pc = 0x500C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000500C); }
+        { ctx->pc = 0x4F6C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C(spu_context* ctx) {
@@ -1704,7 +1712,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C(spu_context* ctx) {
         ctx->gpr[82] = spu_sf(ctx->gpr[79], ctx->gpr[82]);
         ctx->gpr[0] = spu_ila(0x4FB4);
         ctx->gpr[0] = spu_a(ctx->gpr[0], ctx->gpr[126]);
-        if (ctx->gpr[81]._u32[0] == 0) { ctx->pc = 0x4CF0; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004CF0; return; }
+        if (ctx->gpr[81]._u32[0] == 0) { ctx->pc = 0x4CF0; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004CF0); }
         ctx->stop_code = 0x3FFFu; ctx->status = SPU_STATUS_STOPPED_BY_STOP; spu_stop(ctx); return;
 }
 
@@ -1714,8 +1722,8 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004FB4(spu_context* ctx) {
         ctx->gpr[80] = spu_a(ctx->gpr[80], ctx->gpr[126]);
         ctx->gpr[3] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x0);
         ctx->gpr[3] = spu_rotqby(ctx->gpr[3], ctx->gpr[80]);
-        if (ctx->gpr[3]._u32[0] != 0) { ctx->pc = 0x502C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_0000502C; return; }
-        { ctx->pc = 0x4FCC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC; return; }
+        if (ctx->gpr[3]._u32[0] != 0) { ctx->pc = 0x502C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_0000502C); }
+        { ctx->pc = 0x4FCC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC(spu_context* ctx) {
@@ -1733,7 +1741,7 @@ void jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC(spu_context* ctx) {
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004FF4(spu_context* ctx) {
         ctx->gpr[5] = spu_il(0);
-        { ctx->pc = 0x4FF8; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004FF8; return; }
+        { ctx->pc = 0x4FF8; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004FF8); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00004FF8(spu_context* ctx) {
@@ -1742,7 +1750,7 @@ loc_00004FF8:
         ctx->gpr[3] = spu_ai(ctx->gpr[3], 16);
         ctx->gpr[6] = spu_clgt(ctx->gpr[4], ctx->gpr[3]);
         if (ctx->gpr[6]._u32[0] != 0) goto loc_00004FF8;
-        { ctx->pc = 0x4F54; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F54; return; }
+        { ctx->pc = 0x4F54; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F54); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000500C(spu_context* ctx) {
@@ -1754,7 +1762,7 @@ loc_0000500C:
         ctx->gpr[3] = spu_rotqby(ctx->gpr[7], ctx->gpr[80]);
         ctx->gpr[2] = spu_ceqi(ctx->gpr[3], -1);
         if (ctx->gpr[2]._u32[0] == 0) goto loc_0000500C;
-        { ctx->pc = 0x4F6C; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C; return; }
+        { ctx->pc = 0x4F6C; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004F6C); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_0000502C(spu_context* ctx) {
@@ -1765,7 +1773,7 @@ loc_0000502C:
         ctx->gpr[3] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0x0);
         ctx->gpr[3] = spu_rotqby(ctx->gpr[3], ctx->gpr[80]);
         if (ctx->gpr[3]._u32[0] != 0) goto loc_0000502C;
-        { ctx->pc = 0x4FCC; g_spu_trampoline_fn = jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC; return; }
+        { ctx->pc = 0x4FCC; SPU_XFER(ctx, jobmod_1bd28ed96cb8_ef08_spu_func_00004FCC); }
 }
 
 void jobmod_1bd28ed96cb8_ef08_spu_func_00005080(spu_context* ctx) {

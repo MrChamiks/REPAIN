@@ -28,6 +28,7 @@
 !/work/*.c
 !/work/autorun_tutorial.txt
 !/work/jobs_orig/
+!/work/jobs_orig760/
 !/work/tests/
 !/work/recompiled/
 !/work/mods/

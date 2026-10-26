@@ -1132,3 +1132,14 @@ PAINdemonium Downtown: launch, ragdoll, scoring, ~25-30 FPS, image clean. Two fi
    CELL_OK with an untouched buffer).
 Also: cellSync SYNC_BUSY_LOG=1 names a mutex still held after 1M failed TryLocks (unused in the end: the main
 thread was not stuck on one lock).
+
+## 07.60 performance pipeline (26 Oct, ~03:10) -> heavy standing view 26 -> 30 FPS
+Same passes as the 03.43 tree, after the lift + postlift:
+1. ppu_recomp.h: the vm_stk_* block (copied from work\recompiled\ppu_recomp.h, inserted before
+   `#ifndef PPU_NO_INLINE_STORES`), then `python work/ppu_stackfast.py work/recompiled760` (216k r1 accesses) and
+   `python work/ppu_fpfast.py work/recompiled760` (8.2k r31 accesses in 374 functions);
+2. `python work/pain_natives.py work/recompiled760 0760` (the three helpers at 0x5A8DE0 / 0x2282E4 / 0x5A8E68);
+3. `spu_directxfer.py` on the 5 new job modules (originals in work\jobs_orig760\; the 6 shared ones already had it);
+4. build760 reconfigured with PAIN_PPU_LTO=ON (ThinLTO).
+Downtown PAINdemonium start view (~5000 draws): 26 FPS -> locked 30. Flight 30. Not ported: the pain_ref_wait
+hand edit (tracing only).
