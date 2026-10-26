@@ -296,6 +296,8 @@ static DWORD WINAPI frame_clock(LPVOID)
           if (ms < 0) { const char* e = getenv("FRAME_CLOCK_MS"); ms = e ? atoi(e) : 1; }
           static int kw = -1;
           if (kw < 0) { const char* e = getenv("GCM_KICK_WAIT"); kw = (e && *e != '0') ? 1 : 0; }
+          /* (Not the cause of the ~6 % network-init boot stall: gating the kick off for
+           * the first 60 s still stalled 2 / 30 boots.) */
           if (kw) cellGcm_fifo_kick_wait((unsigned)ms); else Sleep((DWORD)ms); }
         ULONGLONG now = GetTickCount64();
 
@@ -474,6 +476,11 @@ int main(int argc, char** argv)
      * were ~90% busy and the RSX waited on their output -- 38 -> 35 ms frames. A
      * fourth lane measured the same. SPURS_EXTRA_SPUS=none disables it. */
     if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1");
+    /* No network play here: close the boot "connect to the network" dialog as cancelled, so
+     * PAIN skips its online init (the "Initialisation De Reseau" screen, the update check,
+     * the network-error dialog) and goes straight to the front end. */
+    /* (PS3_NETSTART_CANCEL=1 tried: PAIN still runs its update check and shows the network
+     * error twice -- off by default.) */
     /* PS3_BDVD_OVERLAY (opt-in only): the official title updates' data merged over the
      * disc. NOT usable with the disc EBOOT (03.43): the updates' Configurations are a
      * newer format it misreads (it asked for edats named after localized strings and

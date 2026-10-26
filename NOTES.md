@@ -1184,3 +1184,14 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   uploaded nothing in the colour pass. MAX_VERTICES -> 3145728 (1.5 GB upload heap, process ~2.8 GB private),
   and indexed strips now go through the index ring (each vertex fetched once; VP_INDEXED=0 reverts).
   `work\autorun760.ps1 -Theme Axe -Challenge FreePlay -Press 0x4000,0x0000,0x4000 [-Cap]` reproduces the start view.
+
+## F1 menu restyled + Sixaxis shake binding (26 Oct, ~10:30)
+- The overlay: rounded panel, orange gradient header, "Display" / "Game" sections, pill highlight with an accent
+  bar, darker footer (rsx_d3d12_backend.c ovl_render; `small` is a Windows macro, hence `sfont`).
+- New item "Secousse (Ooch en flamme)": cellPad.c g_pad_shake_bind (setting `shake=`, default 1 = L3; 2 R3,
+  3 Select, 4 L1+R1, 5 keyboard E, 0 off). While held, the sensor axes swing (~7 Hz, near full scale) as if the pad
+  were shaken, and the bound buttons are not passed to the title. Wired and verified to toggle; the in-game flaming
+  Ooch itself not confirmed from screenshots (needs a player).
+- Boot stall: NOT GCM_KICK_WAIT (gated off for the first 60 s: still 2 / 30 stuck) and not a RemoveWorkload
+  loop (removals succeed in stuck boots). PS3_NETSTART_CANCEL=1 (cancelled net dialog) does not shorten the
+  network init either (the update check still runs, the network-error dialog shows twice): off by default.
