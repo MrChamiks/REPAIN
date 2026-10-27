@@ -1286,3 +1286,11 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Opt-in, unmeasurable under that load: PAIN_PLACE_NEW=1 (overflow placement slots go to the SMT siblings of the last
   cores instead of wrapping slot 8 onto the main thread's logical CPU and slot 9 onto a job-203 lane), PAIN_MAIN_PRIO=1
   (main PPU thread at THREAD_PRIORITY_HIGHEST).
+- Idle machine (WoW closed, 27 Oct ~21:00), interleaved: default (SecondSpurs:1,MainSpurs:2) missed 37, 38, 34 (one bad
+  run 91) of ~236 vs old lanes (SecondSpurs:1) 115, 96 -> the two MainSpurs lanes are CONFIRMED (~29.5 FPS in the
+  standing heavy view). MainSpurs:3 43, 39 (no better); SecondSpurs:2,MainSpurs:2 40 (one run, scene drifted).
+- Placement: PAIN_PLACE_OVF=1 (overflow slots on SMT siblings of the last cores) 83, 78 -- worse; =2 (no hint for
+  overflow slots) 40, 76, 102 vs default wrap 67, 66 -- inconclusive, default kept. The main-thread priority knob was
+  worse (51, 83) and is removed.
+- Runs are bimodal: now and then a run drops to ~195-216 frames in 8 s with 50 ms frames, whatever the configuration
+  -- probably hot threads colliding on one core; judge on 3+ runs per configuration.

@@ -274,21 +274,17 @@ extern "C" void pain_thread_place(int slot)
     if (n < 4) return;
     const DWORD cores = (n >= 8 && !(n & 1)) ? n / 2 : n, step = cores == n ? 1 : 2;
     /* More slots than cores (the extra SPURS lanes: MainSpurs 6.., ThirdSpurs 9..):
-     * slot % cores used to wrap slot 8 onto the main thread's own logical CPU
-     * and slot 9 onto the first job-203 lane's. Overflow slots now take the SMT
-     * siblings of the LAST cores first (least critical: MainSpurs, replay).
-     * Opt-in (PAIN_PLACE_NEW=1): not measurable with another game running on the
-     * machine (27 Oct), so the old wrap stays the default. */
-    static int old = -1;
-    if (old < 0) { const char* e = getenv("PAIN_PLACE_NEW"); old = !(e && *e == '1'); }
+     * slot % cores wraps slot 8 onto the main thread's own logical CPU and slot 9
+     * onto the first job-203 lane's. PAIN_PLACE_OVF=1: overflow slots take the SMT
+     * siblings of the last cores instead (measured WORSE, 27 Oct); =2: no hint for
+     * them at all, the scheduler places them. */
+    static int ovf = -1;
+    if (ovf < 0) { const char* e = getenv("PAIN_PLACE_OVF"); ovf = e && *e ? atoi(e) : 0; }
+    if (slot >= (int)cores && step == 2 && ovf == 2) return;
     DWORD cpu;
-    if (old || slot < (int)cores || step == 1) cpu = (DWORD)(slot % (int)cores) * step;
+    if (ovf != 1 || slot < (int)cores || step == 1) cpu = (DWORD)(slot % (int)cores) * step;
     else cpu = (cores - 1 - (DWORD)(slot - (int)cores) % cores) * 2 + 1;
     SetThreadIdealProcessor(GetCurrentThread(), cpu);
-    /* PAIN_MAIN_PRIO=1: the main PPU thread (slot 0, the frame's critical path)
-     * one host priority level up. */
-    if (slot == 0) { const char* e = getenv("PAIN_MAIN_PRIO");
-                     if (e && *e == '1') SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
 }
 
 /* PAIN's main thread waits for the RSX by spinning on the GCM ref register
