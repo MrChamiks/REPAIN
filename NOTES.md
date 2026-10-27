@@ -1274,3 +1274,15 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   the change -- always print PERF verts with the trace.
 - Unexplained: the bank #13 sound errors (a missing 07.60 sound bank?) and the camera polling are worth a look as
   correctness issues; neither is a measurable cost now.
+
+## Two more MainSpurs host lanes (27 Oct, night) -- missed frames roughly halved in the 07.60 heavy view
+- `work\ab760.ps1 -Rounds n -Configs @{name=@{VAR='v'}}`: interleaved A/B on the 07.60 Downtown standing start view
+  (autorun760 + ft_frames + ft_heavy_sites + PERF verts per run). Run it from the PowerShell tool (execution policy).
+- SPURS_EXTRA_SPUS default is now `SecondSpurs:1,MainSpurs:2` (port\main.cpp): MainSpurs runs the Havok tasks and
+  MainSpurs jobs the main thread waits on. 6 interleaved runs each: missed frames (> 34 ms, of ~230 in 8 s)
+  108-120 -> 53-66, frames >= 36 ms ~95 -> ~24, ~28.1 -> ~29.5 FPS. MainSpurs:3 was unstable (52, 118).
+- Later in the evening the same configurations all measured 85-114 (machine load changed: World of Warcraft was
+  running throughout) -- re-measure on an idle machine before trusting absolute numbers.
+- Opt-in, unmeasurable under that load: PAIN_PLACE_NEW=1 (overflow placement slots go to the SMT siblings of the last
+  cores instead of wrapping slot 8 onto the main thread's logical CPU and slot 9 onto a job-203 lane), PAIN_MAIN_PRIO=1
+  (main PPU thread at THREAD_PRIORITY_HIGHEST).

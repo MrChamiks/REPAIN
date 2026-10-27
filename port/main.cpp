@@ -273,7 +273,22 @@ extern "C" void pain_thread_place(int slot)
     const DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     if (n < 4) return;
     const DWORD cores = (n >= 8 && !(n & 1)) ? n / 2 : n, step = cores == n ? 1 : 2;
-    SetThreadIdealProcessor(GetCurrentThread(), (DWORD)(slot % (int)cores) * step);
+    /* More slots than cores (the extra SPURS lanes: MainSpurs 6.., ThirdSpurs 9..):
+     * slot % cores used to wrap slot 8 onto the main thread's own logical CPU
+     * and slot 9 onto the first job-203 lane's. Overflow slots now take the SMT
+     * siblings of the LAST cores first (least critical: MainSpurs, replay).
+     * Opt-in (PAIN_PLACE_NEW=1): not measurable with another game running on the
+     * machine (27 Oct), so the old wrap stays the default. */
+    static int old = -1;
+    if (old < 0) { const char* e = getenv("PAIN_PLACE_NEW"); old = !(e && *e == '1'); }
+    DWORD cpu;
+    if (old || slot < (int)cores || step == 1) cpu = (DWORD)(slot % (int)cores) * step;
+    else cpu = (cores - 1 - (DWORD)(slot - (int)cores) % cores) * 2 + 1;
+    SetThreadIdealProcessor(GetCurrentThread(), cpu);
+    /* PAIN_MAIN_PRIO=1: the main PPU thread (slot 0, the frame's critical path)
+     * one host priority level up. */
+    if (slot == 0) { const char* e = getenv("PAIN_MAIN_PRIO");
+                     if (e && *e == '1') SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
 }
 
 /* PAIN's main thread waits for the RSX by spinning on the GCM ref register
@@ -517,8 +532,12 @@ int main(int argc, char** argv)
     /* A third host lane for SecondSpurs (job 203, Edge geometry): in the heaviest
      * view (standing at the tutorial start, ~22M verts / 20 frames) its two lanes
      * were ~90% busy and the RSX waited on their output -- 38 -> 35 ms frames. A
-     * fourth lane measured the same. SPURS_EXTRA_SPUS=none disables it. */
-    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1");
+     * fourth lane measured the same. SPURS_EXTRA_SPUS=none disables it.
+     * Two more for MainSpurs (Havok tasks + MainSpurs jobs, which the main thread
+     * waits on every frame): 07.60 Downtown standing start view, 3 runs each,
+     * missed frames (> 34 ms) 112-120 -> 53-56 of ~230 (27 Oct). Three more was
+     * unstable (52, 118). */
+    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2");
     /* No network play here: close the boot "connect to the network" dialog as cancelled, so
      * PAIN skips its online init (the "Initialisation De Reseau" screen, the update check,
      * the network-error dialog) and goes straight to the front end. */
