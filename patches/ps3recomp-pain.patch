@@ -6148,7 +6148,7 @@ index b44816b..ff0fdac 100644
      /* PS3_HLE_PTRCHECK: the guest stores HLE return values as guest pointers, so
       * an HLE returning a value outside guest RAM (>= 0x10000000) that is not a
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index f54150d..ebba9dd 100644
+index f54150d..3435a55 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
 @@ -32,6 +32,7 @@
@@ -6272,7 +6272,48 @@ index f54150d..ebba9dd 100644
      { unsigned t = (unsigned)ctx->thread_id;
        if (t < PS3_SC_INFLIGHT_MAX) g_sc_inflight[t] = (uint32_t)num; }
      /* Guest-PC breadcrumb for the sampling profiler: record the syscall
-@@ -3821,6 +3875,9 @@ extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
+@@ -3272,7 +3326,8 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+          * PhyreEngine init-failure fragment, dump the HOST backtrace (RVAs vs
+          * the exe base) so we can map the error-reporter's call chain through
+          * build_boot/flow.map and locate the failing function. */
+-        if (getenv("FLOW_PSSGTRACE") && vm_base && wlen < 256) {
++        static int s_pssg = -1; if (s_pssg < 0) s_pssg = getenv("FLOW_PSSGTRACE") ? 1 : 0;
++        if (s_pssg && vm_base && wlen < 256) {
+             char t[260]; uint32_t n = wlen < 255 ? wlen : 255;
+             for (uint32_t i = 0; i < n; i++) t[i] = (char)vm_read8(buf + i);
+             t[n] = 0;
+@@ -3298,9 +3353,28 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+                 if (ppu_vm_size && buf + i >= ppu_vm_size) break;
+                 tty[n++] = (char)vm_read8(buf + i);
+             }
+-            if (n) fwrite(tty, 1, n, out);
++            /* stdout is unbuffered (main.cpp: no lost prints on a kill), so each
++             * guest write was a WriteFile on the guest's thread. The 07.60 build
++             * prints two alternating lines every frame in a level ("Could not
++             * play sound: bank #13 ...", "SYSTEM CAMERA ERROR ...") -- the repeat
++             * collapse above does not catch alternating lines -- and that cost
++             * ~3 ms per heavy frame of the main thread. Collect the TTY text and
++             * write it out at most every 100 ms or 48 KB (TTY_FLUSH=1: at once). */
++            static int s_tf = -1; if (s_tf < 0) s_tf = getenv("TTY_FLUSH") ? 1 : 0;
++            if (s_tf) { if (n) fwrite(tty, 1, n, out); }
++            else if (n) {
++                static SRWLOCK lk = SRWLOCK_INIT; static char* tb; static size_t tn; static ULONGLONG tl;
++                AcquireSRWLockExclusive(&lk);
++                if (!tb) tb = (char*)malloc(64 * 1024);
++                if (tb) {
++                    if (tn + n > 64 * 1024) { fwrite(tb, 1, tn, out); tn = 0; }
++                    memcpy(tb + tn, tty, n); tn += n;
++                    const ULONGLONG now = GetTickCount64();
++                    if (tn >= 48 * 1024 || now - tl >= 100) { fwrite(tb, 1, tn, out); tn = 0; tl = now; }
++                } else fwrite(tty, 1, n, out);
++                ReleaseSRWLockExclusive(&lk);
++            }
+         }
+-        fflush(out);
+         if (pwl) vm_write32(pwl, len);
+         ctx->gpr[3] = 0;
+         return;
+@@ -3821,6 +3895,9 @@ extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
       * and concurrently-emitted fences vanished (the boot-loading stall). */
      { extern uint64_t ppu_thread_register_main(void);
        ctx.thread_id = ppu_thread_register_main(); }

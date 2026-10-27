@@ -1252,3 +1252,25 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   user unblocked it.
 - Measurements were taken with other apps running (browser video); absolute FPS may be ~1 low.
 - OPEN (user screenshot, 27 Oct): green pillars in 07.60 Downtown (solid green instead of their texture).
+
+## 07.60 heavy view baseline + TTY buffering (27 Oct, night)
+- Measure (07.60): `work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Settle 15 -Keep -Press 0x4000,0x0000,0x4000
+  -Env @{PS3_FTRACE='L2:8:<trace>'; PERF='1'}`, keep it running ~14 s more, then `work\ft_frames.py <trace>` and
+  `work\ft_heavy_sites.py <trace>` (new: per-site split of the frames >= 36 ms without hard-coded 03.43 addresses).
+  One X does not start the level; X, release, X lands on the standing start view (~21M verts / 20 frames, check PERF).
+- Baseline (with World of Warcraft running on the machine, so absolute numbers ~ +1-2 ms): ~219 frames in 8 s,
+  ~108 missed (> 34 ms); heavy frames 39.6 ms = main thread running ~26 ms + Havok queue sc130@0x52450C ~6.9 ms +
+  usleep @0x523954 1.7 ms + @0x1086A0 0.9 ms + sys_tty_write ~1.6-3 ms. The limiter wait is sc92@0xF9F04.
+- sys_tty_write: stdout is unbuffered (main.cpp) and 07.60 prints two ALTERNATING lines every frame ("Could not play
+  sound: bank #13 is not loaded", "SYSTEM CAMERA ERROR - Device not found"; the repeat collapse misses them), so every
+  print was a WriteFile on the main thread. ppu_loader.cpp now collects TTY text and writes it every 100 ms / 48 KB
+  (TTY_FLUSH=1: immediate) and caches FLOW_PSSGTRACE: tty 1.6 -> 0.5 ms/frame, but the heavy frame is UNCHANGED (A/B
+  same scene: 39.7 vs 39.5 ms) -- the main thread waits on the Havok tasks instead. Kept (less CPU).
+- 07.60 main-thread profile (heavy view): func_005A8E68 = the native handle check (pain_handle_check2) 12.8 %,
+  coherency (spu_coh_notify_write + ppu_resv_break_line + spu_lockline_lock) ~5.4 %, rest flat. Havok/MainSpurs job
+  threads: flat (job code + DMA/channel runtime). The global lockline spinlock has 94 users: striping it is a
+  larger change (the reservation list is global).
+- Pitfall: an autorun A/B whose X press launched Jarvis (flight) gave 52 ms "heavy" frames that had nothing to do with
+  the change -- always print PERF verts with the trace.
+- Unexplained: the bank #13 sound errors (a missing 07.60 sound bank?) and the camera polling are worth a look as
+  correctness issues; neither is a measurable cost now.
