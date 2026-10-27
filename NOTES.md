@@ -1234,3 +1234,21 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   (CUR at the pixel) where the two warped samples disagree (sum |a-b| over rgb > 0.35) instead of averaging them --
   the average is the doubled image that flickered against the real frames. Both builds relinked; not yet confirmed
   by the user.
+
+## 60 FPS "jumps" (27 Oct, evening): the SOURCE is below 30 FPS in heavy views -- not a pacing bug
+- 07.60 Downtown, standing start view (~21M verts / 20 frames), lvl760.ps1 + 30 s: the game runs ~27.8 FPS
+  (PERF, 34/40 windows below 29) with interpolation OFF, ON (28.1) and at internal resolution x1 or x2 alike.
+  The interpolation itself costs ~0.5 ms of the replay thread (PAIN_FI_TIMING: present 0.3, real 0.3-0.6).
+  Real frames then arrive 37-50 ms apart for 15-40 % of them (PAIN_FI_STATS [FI-S]); at 60 FPS each of those is
+  a visible jump. The cure is the heavy-view frame time (the 30 FPS goal), not the presentation.
+- Tried and left OFF (rsx_d3d12_backend.c, PAIN_FI_PACE=1 to try): present real N-1 then the midpoint when N
+  arrives, held for the measured gap N-1 -> N in 60 Hz beats. With the arrival gap it is a positive feedback
+  loop -- longer holds fill the 4-buffer queue, the replay blocks on the fences, frames arrive later, holds grow
+  -- and the whole game slowed down (>50 ms gaps 0 -> 70-108 per 300). Pacing from the guest's own flip time
+  instead (vblank count pushed in gcm_flip_request(in_fifo=1), gcm_flip_vblank_pop) gets no data: PAIN writes
+  its 0xFEAD flip markers into the FIFO itself, so that path never runs (backlog always 0).
+- DXGI GetFrameStatistics is useless in the windowed flip model ([FI-D], PresentCount moves in bursts).
+- Windows Smart App Control blocked one freshly linked build760\PainRecomp.exe (Code Integrity event 3033); the
+  user unblocked it.
+- Measurements were taken with other apps running (browser video); absolute FPS may be ~1 low.
+- OPEN (user screenshot, 27 Oct): green pillars in 07.60 Downtown (solid green instead of their texture).
