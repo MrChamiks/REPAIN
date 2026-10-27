@@ -283,3 +283,17 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   cellFsUnlink réel (dans les dossiers inscriptibles seulement), GetAccountRegion, GetScreenSize, cellSearch,
   cellGameUpdate, libad.
 - Ouvert : démarrage bloqué ~6 % du temps sur l'écran réseau (voir NOTES, `work\boot_stress.ps1`).
+
+## Session du 27 oct. (soir) — 60 FPS et perf de la vue lourde 07.60
+- **60 FPS « qui saute »** : ce n'est pas la présentation. La vue lourde (Downtown, départ debout) produisait ~28 FPS
+  réels ; chaque frame en retard devient un saut en interpolation. Cadence « pacée » essayée (`PAIN_FI_PACE=1`), laissée
+  désactivée (pire). Détails : fin de `NOTES.md`.
+- **Gain retenu** : 2 voies hôtes de plus pour MainSpurs (Havok) par défaut (`SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2`).
+  Machine au repos : frames ratées (> 34 ms) 96–115 → 34–38 sur ~236 en 8 s, ~29,5 FPS dans la vue lourde.
+- Sortie console du jeu tamponnée (sys_tty_write 1,6 → 0,5 ms/frame, sans effet sur la frame).
+- **Mesurer** : `work\ab760.ps1 -Rounds 3 -Configs @{a=@{}; b=@{VAR='v'}}` (depuis l'outil PowerShell), machine au repos
+  (pas de WoW), 3 runs minimum par configuration : certains runs basculent dans un mode lent (~200 frames, pics à 50 ms).
+- **Reste à faire pour 30 FPS tenus** (~1/6 des frames encore > 34 ms) : thread principal ~27 ms de calcul sur les frames
+  lourdes (vérification de handles 12,8 %, cohérence SPU ~5 %), attente Havok ~7 ms ; verrou global `spu_lockline_lock`
+  (94 utilisations) ; mode lent bimodal à comprendre (placement des threads).
+- Ouverts : piliers verts dans Downtown (07.60), retirer la 03.43 (souhait de l'utilisateur).
