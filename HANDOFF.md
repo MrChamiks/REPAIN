@@ -354,3 +354,6 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   PPU : opérations vectorielles entières en SSE (comparaisons + add/sub, `work\ppu_vecfast.py`).
 - Reste (gros) : job SPU 203 (3 x 72 %), jobs MainSpurs (~1,5 cœur), conversion des sommets (cache inter-images à
   faire), verrou global des lignes atomiques. Détails : NOTES « CPU for the Steam Deck ».
+## Cache de sommets (en cours)
+- Mesuré (VF_CACHESTAT=1) : 94 % des ~1M sommets convertis par image sont identiques à l'image précédente.
+  Plan du cache dans NOTES « Cross-frame vertex cache ». Rien d'implémenté au-delà du diagnostic.

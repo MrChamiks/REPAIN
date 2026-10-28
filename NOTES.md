@@ -1508,3 +1508,16 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   overhead (policy module, kernel, locks) is ~14 % of a lane's busy time; ~86 % is the jobs themselves (lifted
   code, j203 natives, their DMA: mfc_do_transfer 3.6 %, spu_drain_call 1.5 %). The lever for job 203 is the
   lifted SPU code quality (and more native fast paths), not the per-job cost.
+
+## Cross-frame vertex cache: the potential (28 Oct, night)
+- Job 203: its hot kernels are already native (23/25 Oct); what is left is ~1 % per function, a 2x would need
+  a native Edge Geometry or a host-order local store. Chose the vertex cache instead.
+- VF_CACHESTAT=1 (rsx_d3d12_backend.c vfstat_note + rsx_vertex_fetch.c rsx_vf_content_hash: the plan's formats
+  and every attribute's source bytes over the fetched range): heavy standing view, ~1.05M vertices in ~4100
+  fetches per frame, 94 % of the vertices (and of the fetches) have exactly the bytes of a fetch of the previous
+  frame. The conversion (vertex-fetch worker ~56 % of a core) and its upload-heap writes could skip those.
+- Plan: key = rsx_vf_content_hash (hashing ~40 MB/frame of source, ~2-3 ms; do it in the fetch worker, not on the
+  walker), a persistent DEFAULT-heap buffer of converted vertices (256 B slots as now), the draw record pointing
+  either at the ring (miss: converted as now, then copied into the cache at replay) or at a cache offset (hit),
+  resolved at replay after rsx_fetch_sync; LRU/ring eviction by last-used frame. Watch: mv_pass reads the draw's
+  vertex range from vp_vb (history copies, velocity draws) -- it must follow the record's vertex source.
