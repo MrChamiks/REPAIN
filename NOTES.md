@@ -1599,5 +1599,20 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   exaggerates it); in the real 60 FPS sequence (PAIN_FI_SEQ, N-1 -> N) Jarvis in flight is clean on the frames
   looked at. A 3x3 splat footprint for objects (PAIN_FI_OFP=1) changed nothing visible: left off. Open: Buzz /
   occasional Jarvis artefacts (skinned meshes whose vertex count changes get no vertex correspondence).
-- Seen again, only with the interpolation on: the loading-screen lock-up [LWM-BLOCK] tid=1 lwm=0x0123CB90 owner=5
-  (4 of ~20 FI runs tonight, level never shows; 0 of ~20 runs without FI). To investigate.
+- "Loading-screen lock-up" (level never shows in an automated run): NOT a game bug, see the next section.
+
+## The "loading-screen lock-up" was lost X presses (28 Oct, night)
+- PAIN's level load ends on its loading screen (front-end elevator music, ~260 texture calls a second) WAITING
+  FOR X; only then does the level script start its coroutines ("[coro] start" in run.err). Runs with no press
+  (dd0/dd1) never print it; healthy runs print it right after the press.
+- The [LWM-BLOCK] tid=1 lwm=0x0123CB90 lines are ordinary contention: every one is followed by its [LWM-GOT],
+  in healthy runs as much as in "hung" ones.
+- autorun760.ps1 sent its X presses at module_start + -Settle seconds; a slower load (machine busy -- the user
+  playing at the same time) swallowed them and the run looked hung. One series tonight was also polluted by two
+  hunt scripts running at once (shared run folders and live.pid, each killing the other's game). Clean series:
+  26 / 26 healthy (interpolation on, with and without the profiler, and with 8 busy-loop processes).
+- autorun760.ps1 now presses X until "[coro] start" appears (up to 10 tries, "level script never started"
+  otherwise). work\hanghunt760.ps1 [-NoProf]: N launches classified by that marker, PAIN_PROF profile kept for a
+  hung one; work\prof_hang.py <prof> <map>: per thread, the share outside the exe and its top call chains.
+- The earlier notes about this "lock-up" (FI section, 25 Oct) describe the same thing.
+

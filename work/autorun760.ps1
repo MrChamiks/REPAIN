@@ -22,6 +22,15 @@ try {
     for ($i = 0; $i -lt 40; $i++) { Start-Sleep 5; if (Select-String -Path "$out\run.err" -Pattern $key -SimpleMatch -Quiet) { break } }
     Start-Sleep $Settle
     foreach ($m in $Press) { ('0x{0:X4} 12' -f $m) | Set-Content -NoNewline $pad; Start-Sleep 4 }
+    # The level waits on its loading screen for X and only then starts its script ("[coro] start"). On a busy
+    # machine the load outlasts -Settle and the X above lands on the loading itself, lost: this looked like a
+    # lock-up ("level never shows"). Press X until the script runs.
+    if ($Press -contains 0x4000) {
+        for ($r = 0; $r -lt 10; $r++) {
+            if (Select-String -Path "$out\run.err" -Pattern '[coro] start' -SimpleMatch -Quiet) { break }
+            '0x4000 12' | Set-Content -NoNewline $pad; Start-Sleep 4 }
+        if (-not (Select-String -Path "$out\run.err" -Pattern '[coro] start' -SimpleMatch -Quiet)) { 'level script never started' }
+    }
     & "$work\shot.ps1" "$out\shot.png"
     if ($Cap) { '' | Set-Content "$out\cap\cap.go"; Start-Sleep 6 }
     $p.Refresh(); "title: $($p.MainWindowTitle)"
