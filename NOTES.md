@@ -1573,3 +1573,31 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   and PlayPain.cmd now set PS3_VERBOSE=0 unless it is already defined.
 - PAIN_FI_SEQ=<dir>[:<count>]: once <dir>/go exists, the next presents (midpoint / real / solo) are written as
   BMPs right before their Present -- what the screen shows at 60 FPS (PAIN_FI_EVAL shows 30 FPS).
+
+## 60 FPS: sky through thin static geometry (28 Oct, night)
+- User (screenshots, PlayPain760 after the PS3_VERBOSE fix): "much better", but chimneys, the crane, window
+  rows show sky / wall patches in motion, and characters (Jarvis, Buzz) still tear at times.
+- Tooling: work\fiflight760.ps1 -Name x [-Env @{}] starts Downtown, then sends the throw and the dump trigger
+  together (PAIN_FI_DUMP=<dir>:<every>:<count>:go waits for <dir>/go) -> two runs dump the same moments of the
+  flight. The dumps now also hold N's scene depth (dNN_depth.raw, R32F).
+- Cause: the chimneys DO have depth. fi_camv's fixed point v = motion(x + v/2) started from 0: at a thin object's
+  edge two solutions exist (the object, the sky behind it) and it settled on the sky, from N's depth and from
+  N-1's alike -> both camera candidates were the sky's vector, and the sky's flat samples agree perfectly.
+- Fixes (all fi_camv / fi_synth / the splat):
+  1. Static seeds (PAIN_FI_SSEED, default 1): the splat now also sends every non-object pixel of N to its midpoint
+     with its camera vector (tag 2; objects tag 1), nearest depth wins -> the nearest static surface landing on a
+     midpoint pixel seeds the fixed point. This is what fixed the chimneys.
+  2. Nearer surface (PAIN_FI_NEAR, default 0.05): when both camera candidates converge (residual < 0.75 px), the
+     one more than 5 % further away (N-1's view distance, clip w through m) is dropped. Raw GL depth with a 1e-5
+     margin was +2.3 % worse (it flipped between surfaces of one object); view distance: neutral.
+  3. Camera trust (PAIN_FI_CAMTRUST, default 0.6, fi_synth opt2.x; root constants 48 -> 52): a camera / object
+     vector whose 3x3 samples agree that well is taken over the block-matching cells.
+  Paired A/B (eval, flight; B = without 2 and 3; PAIN_FI_PB has 11 values now, 10th B's NEAR, 11th B's CAMTRUST):
+  whole frame +0.1 / +0.4 %, moving objects -4.0 / 0.0 % -> neutral overall; the chimneys / scaffolding in the
+  flight dumps go from eaten by the sky to a few specks.
+- Characters: in eval (N-2 -> N) fast-swinging forearms tear (the linear midpoint of an arc; the eval's 2-frame span
+  exaggerates it); in the real 60 FPS sequence (PAIN_FI_SEQ, N-1 -> N) Jarvis in flight is clean on the frames
+  looked at. A 3x3 splat footprint for objects (PAIN_FI_OFP=1) changed nothing visible: left off. Open: Buzz /
+  occasional Jarvis artefacts (skinned meshes whose vertex count changes get no vertex correspondence).
+- Seen again, only with the interpolation on: the loading-screen lock-up [LWM-BLOCK] tid=1 lwm=0x0123CB90 owner=5
+  (4 of ~20 FI runs tonight, level never shows; 0 of ~20 runs without FI). To investigate.
