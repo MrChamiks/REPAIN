@@ -1246,7 +1246,8 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - 28 Oct: Creepie, the monster (PAIN0CREEPIEMON0).
 - 28 Oct: the Cowboy (PAIN0COWBOY00001) and Souxie, the punk girl (PAIN0PUNKERGIRL0), one folder with both .pkg/.rap
   (install_dlc.py pairs each licence with its own tokens and reports the cross pairs as skipped).
-- 28 Oct: Speed Oocher bundle (PAIN0OLBUNDLE001: SpeedOocher, the bundle, 3 rules x 3 tracks).
+- 28 Oct: Speed Oocher bundle (PAIN0OLBUNDLE001: SpeedOocherBundle + 3 rules x 3 tracks; the game also probes a
+  SpeedOocher.EDAT this package does not hold).
 - 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
