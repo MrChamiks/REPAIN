@@ -1532,3 +1532,17 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   ~300k repeats / ~100M vertices compared, 0 differ; FI dumps look right. RSX_VF_TIME=1 (pool cycles via
   QueryThreadCycleTime): converted 31M -> 23M vertices/s, pool 1.66 -> 1.40 and 1.97 -> 1.57 Gcycles/s
   (-16..-20 %; ~55-68 cycles a vertex, varies with machine load).
+- Packed vertex rows (VP_PACK, default on): VF_CACHESTAT histogram -- 68 % of the fetched vertices have ONE slot
+  (position-only passes), 16 % four, the rest 3/5/6/7: ~34 bytes a row on average, yet every row took 256 bytes of
+  vp_vb. upload_vp_ib_core now writes rows of 16 x max(rsx_vf_nslot, the program's inmax) bytes; the draw record
+  carries vstride, the replay sets the VB view stride per draw (base vertex = offset / stride, the range starts on
+  a multiple of it, the ring fill is re-aligned to 256 after it for the full-row paths -- forgetting that drew
+  garbage: the next 256-row draw computed its base vertex from an unaligned offset). The IA DROPS a draw whose input
+  layout reaches past the stride (all 16 ATTR elements at i*16 -> black frame), so vp_input_layout puts the
+  elements the program does not read (rsx_vp_analyze_inputs -> VPVSEntry.inmax) at offset 0. mv_pass: history in
+  256-byte units of nv * stride, the stride in the match key. FI eval interp/blend 0.38 either way; the conversion
+  cost barely moves (the trim already wrote only nslot slots) but vp_vb traffic and a future cache shrink ~7x.
+- Where the conversion time goes (PAIN_PROF + prof_annot rsx_vf_exec): ~25 % on the streaming stores, then the
+  per-type decode (u8/s16 normalisation divides per component, half floats, the type switch). Content hash of the
+  source (rsx_vf_content_hash, serial FNV): ~17 TSC ticks a vertex vs ~65 for the conversion -> a cross-frame
+  cache (hits skip the conversion and the upload) is still worth it.
