@@ -114,6 +114,8 @@ void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 void     cellGcm_fifo_kick_wait(unsigned ms);  /* idle wait, cut short by a fence poll */
 unsigned cellGcm_flip_request_count(void);
 unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame */
+extern "C" void gcm_stuck_report(void);     /* cellGcmSys.c: FIFO state + walker history */
+extern "C" void pain_prof_trigger(double secs, const char* path);   /* pain_prof.cpp */
 }
 
 /* ---------------------------------------------------------------------------
@@ -314,29 +316,46 @@ extern "C" void pain_ref_wait(uint32_t ea, uint32_t target)
     if (t0) ps3_ft_span(PS3_FT_REF_WAIT, ps3_current_guest_tid(), target, r0, t0, ps3_ft_now());
 }
 
-/* Boot watchdog. ~1 boot in 15 never leaves the network-init screen's renderer: the game
+/* Renderer-stall watchdog. ~1 boot in 15 never leaves the network-init screen's renderer: the game
  * logic runs on (save load, menus) but every frame has a single draw, forever (NOTES.md,
- * "Intermittent boot"). Cause not found yet; during the first 3 minutes, 30 s in a row of
- * flipping frames with at most one draw ends the process with exit code 75, and
- * PlayPain*.cmd starts the game again. PAIN_BOOT_WATCHDOG=0 disables it. */
+ * "Intermittent boot"); the same stall also hits after a level load (MovieLot, 28 Oct: the level's
+ * last image stays on screen). Cause not found yet. 30 s in a row of flipping frames with at most
+ * one draw: the FIFO state and the walker's recent jumps go to the log (gcm_stuck_report) and every
+ * thread is sampled for 6 s into work\stall_prof_<n>.txt (work\prof_hang.py) -- once per stall,
+ * three at most. A boot that never drew a menu (first 3 minutes, < 100 draws in any frame) then
+ * ends with exit code 75 and PlayPain*.cmd starts the game again. PAIN_BOOT_WATCHDOG=0 disables it all. */
 #define PAIN_EXIT_RESTART 75
 static DWORD WINAPI boot_watchdog(LPVOID)
 {
     const char* e = getenv("PAIN_BOOT_WATCHDOG");
     if (e && *e == '0') return 0;
-    unsigned run = 0, last_flips = cellGcm_flip_request_count();
-    for (int t = 0; t < 180; t++) {
+    unsigned run = 0, last_flips = cellGcm_flip_request_count(), reports = 0, most = 0;
+    /* PAIN_WATCHDOG_SECS / PAIN_WATCHDOG_DRAWS (30 / 1): the stretch and the draw ceiling (for tests) */
+    const char* es = getenv("PAIN_WATCHDOG_SECS"); const unsigned secs = es ? (unsigned)atoi(es) : 30u;
+    const char* ed = getenv("PAIN_WATCHDOG_DRAWS"); const unsigned ceil_d = ed ? (unsigned)atoi(ed) : 1u;
+    for (int t = 0;; t++) {
         Sleep(1000);
         const unsigned flips = cellGcm_flip_request_count();
         const int flowing = flips - last_flips >= 10;      /* the game is presenting */
         last_flips = flips;
+        const unsigned d = rsx_dbg_last_draws();
+        if (d > most) most = d;
         if (t < 10 || !flowing) { run = 0; continue; }
-        if (rsx_dbg_last_draws() <= 1) run++; else run = 0;
-        if (run >= 30) {
-            fprintf(stderr, "[watchdog] boot stuck on the network-init renderer (30 s at <= 1 draw/frame): "
-                            "exit %d for a restart\n", PAIN_EXIT_RESTART);
+        if (d <= ceil_d) run++; else run = 0;
+        if (run == secs) {
+            /* Restart only a boot that never drew a menu: once a level has shown, a restart throws
+             * the session away (and an automated run in a level was killed this way, 28 Oct). */
+            const int boot = t < 180 && most < 100;
+            fprintf(stderr, "[watchdog] renderer stuck at <= %u draw/frame for %u s (t=%d s, most draws seen %u)%s\n",
+                    ceil_d, secs, t, most, boot ? ": boot on the network-init renderer, exit 75 for a restart" : ": report only");
+            gcm_stuck_report();
+            if (reports < 3) {
+                char path[64]; snprintf(path, sizeof path, "stall_prof_%u.txt", ++reports);
+                pain_prof_trigger(6.0, path);
+                Sleep(7000);
+            }
             fflush(stderr); fflush(stdout);
-            TerminateProcess(GetCurrentProcess(), PAIN_EXIT_RESTART);
+            if (boot) TerminateProcess(GetCurrentProcess(), PAIN_EXIT_RESTART);
         }
     }
     return 0;

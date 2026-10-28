@@ -55,6 +55,7 @@ static int prof_unwind(CONTEXT* c, uintptr_t base, uintptr_t image_size, int dep
     }
 }
 
+static int s_depth_override;   /* pain_prof_trigger: call chains without PAIN_PROF_DEPTH */
 static void prof_run(double start, double secs, std::string path)
 {
     /* start < 0: wait for "<path>.go" to appear (the test driver creates it once
@@ -74,7 +75,7 @@ static void prof_run(double start, double secs, std::string path)
     std::map<DWORD, std::string> names;
     std::map<DWORD, HANDLE> handles;
     std::map<std::string, unsigned> chains;
-    int depth_n = 0;
+    int depth_n = s_depth_override;
     { const char* e = getenv("PAIN_PROF_DEPTH"); if (e) depth_n = atoi(e); }
     fprintf(stderr, "[prof] sampling %.1f s\n", secs);
     const ULONGLONG end = GetTickCount64() + (ULONGLONG)(secs * 1000.0);
@@ -140,6 +141,17 @@ static void prof_run(double start, double secs, std::string path)
     for (auto& kv : chains) fprintf(f, "C %s %u\n", kv.first.c_str(), kv.second);
     fclose(f);
     fprintf(stderr, "[prof] wrote %zu entries (%u rounds) to %s\n", hist.size(), rounds, path.c_str());
+}
+
+/* A sample of every thread on demand (the renderer-stall watchdog in main.cpp): `secs` from now
+ * into `path`, call chains 12 deep. One at a time. */
+extern "C" void pain_prof_trigger(double secs, const char* path)
+{
+    static volatile long busy = 0;
+    if (InterlockedExchange(&busy, 1)) return;
+    s_depth_override = 12;
+    std::string p(path);
+    std::thread([secs, p]() { prof_run(0.0, secs, p); InterlockedExchange(&busy, 0); }).detach();
 }
 
 extern "C" void pain_prof_start(void)

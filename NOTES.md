@@ -1616,3 +1616,21 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   hung one; work\prof_hang.py <prof> <map>: per thread, the share outside the exe and its top call chains.
 - The earlier notes about this "lock-up" (FI section, 25 Oct) describe the same thing.
 
+## MovieLot freeze = the renderer stall, now also mid-session (28 Oct, late night)
+- User: MovieLot "completely blocked", the image frozen from the arrival (after a Downtown session). Their log: the
+  game logic runs on (prints keep coming), nothing else. Same signature as the intermittent network-init boot
+  stall (NOTES "Intermittent boot"): ~39 FPS, <= 1 draw a frame, ~20 texture calls a second -- the loading-
+  screen renderer's stream. Caught once in an automated MovieLot run (ml4, right after a launcher change), where
+  the boot watchdog then killed the game (t < 3 min). Not reproduced in 6 + 1 further MovieLot runs.
+- NOT the same thing: the level's "press X" screen after a load (30 FPS, 260 texture calls, > 1 draw) and the
+  [cellSpurs] RemoveWorkload ... still BUSY streaks (also in healthy levels).
+- The watchdog (port/main.cpp) now runs for the whole session: 30 s of flowing flips at <= 1 draw -> [watchdog]
+  line + gcm_stuck_report() (cellGcmSys.c: get/put/ref, the current context, the last 32 drain passes and 64
+  JUMP/CALL/RET/park/resync with their put, the words around get) + a 6 s sample of every thread into
+  work\stall_prof_<n>.txt (pain_prof_trigger; work\prof_hang.py reads it), three at most. It restarts the
+  game (exit 75) only for a boot that never drew more than 100 draws in a frame during the first 3 minutes --
+  a level in progress is no longer thrown away. PAIN_WATCHDOG_SECS / PAIN_WATCHDOG_DRAWS (30 / 1) for tests
+  (SECS=20 DRAWS=100000 exercised the report: a healthy ring walking 4 KB a pass).
+- Next: when a stall_prof / [stuck] report comes in (the user's sessions or work\freezehunt760.ps1), read where get
+  loops vs where the game's put / current context point.
+

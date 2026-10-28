@@ -829,7 +829,7 @@ index 2176d38..266c9d6 100644
  
  s32 cellSysCacheClear(void)
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index efad9b9..944561f 100644
+index efad9b9..f2f456f 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -8,6 +8,7 @@
@@ -998,7 +998,59 @@ index efad9b9..944561f 100644
      return 0xFFFFFFFFu;
  }
  
-@@ -1616,6 +1688,7 @@ static void gcm_ref_publish_one(void)
+@@ -1515,8 +1587,51 @@ static u32 gcm_spu_block_for_put(u32 put)
+  *
+  * Dropping DRAWS on a resync is survivable: a frame is lost. Dropping a FENCE
+  * is not, it deadlocks the title. Sweep the skipped range first. */
++/* The walker's recent control flow, for gcm_stuck_report (the "one draw per frame for ever" renderer stall,
++ * NOTES "Intermittent boot"): JUMP / CALL / RET / park / resync with (from, to, put), and each drain pass's
++ * (start, end, put, why). Cheap stores, always on. */
++static struct { u32 from, to, put; char kind; } s_jh[64];
++static volatile u32 s_jh_i;
++static struct { u32 start, end, put; const char* why; } s_ph[32];
++static volatile u32 s_ph_i;
++static void gcm_hist_jump(char kind, u32 from, u32 to, u32 put)
++{
++    const u32 i = s_jh_i++ & 63u;
++    s_jh[i].from = from; s_jh[i].to = to; s_jh[i].put = put; s_jh[i].kind = kind;
++}
++static void gcm_fifo_dump_around(u32 off);
++/* Called by the stall watchdog (port/main.cpp): the FIFO's state and history, and the words at get. */
++void gcm_stuck_report(void)
++{
++    extern uint32_t vm_read32(uint32_t a);
++    fprintf(stderr, "[stuck] get=%08X put(ctrl)=%08X get(ctrl)=%08X ref(ctrl)=%08X call-ret=%08X back-jumps=%u\n",
++            s_fifo_getoff, vm_read32(GCM_CONTROL_GUEST_ADDR + 0), vm_read32(GCM_CONTROL_GUEST_ADDR + 4),
++            vm_read32(GCM_CONTROL_GUEST_ADDR + 8), s_fifo_calloff, s_fifo_back_jumps);
++    if (s_gcm_ctx_out_ea) {
++        const u32 ptr = vm_read32(s_gcm_ctx_out_ea);
++        fprintf(stderr, "[stuck] current context 0x%08X (ours 0x%08X): begin=%08X end=%08X current=%08X callback=%08X\n",
++                ptr, s_gcm_context_ea, ptr ? vm_read32(ptr + 0x0) : 0, ptr ? vm_read32(ptr + 0x4) : 0,
++                ptr ? vm_read32(ptr + 0x8) : 0, ptr ? vm_read32(ptr + 0xC) : 0);
++    }
++    const u32 ni = s_ph_i, nj = s_jh_i;
++    fprintf(stderr, "[stuck] last drain passes (oldest first):\n");
++    for (u32 k = ni > 32 ? ni - 32 : 0; k < ni; k++) {
++        const u32 i = k & 31u;
++        fprintf(stderr, "[stuck]   pass %08X -> %08X put=%08X %s\n", s_ph[i].start, s_ph[i].end, s_ph[i].put,
++                s_ph[i].why ? s_ph[i].why : "?");
++    }
++    fprintf(stderr, "[stuck] last jumps (J jump, C call, R return, P park, S resync; oldest first):\n");
++    for (u32 k = nj > 64 ? nj - 64 : 0; k < nj; k++) {
++        const u32 i = k & 63u;
++        fprintf(stderr, "[stuck]   %c %08X -> %08X put=%08X\n", s_jh[i].kind, s_jh[i].from, s_jh[i].to, s_jh[i].put);
++    }
++    gcm_fifo_dump_around(s_fifo_getoff);
++    fflush(stderr);
++}
++
+ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+ {
++    gcm_hist_jump('S', *getoff, put, put);
+     static int n = 0;
+     if (PS3_LOG_FIRST(n, 8))
+         fprintf(stderr, "[cellGcmSys] FIFO resync (%s) 0x%08X -> put 0x%08X\n",
+@@ -1616,6 +1731,7 @@ static void gcm_ref_publish_one(void)
  {
      u32 h = s_ref_qhead;
      if (h == s_ref_qtail) return;
@@ -1006,7 +1058,7 @@ index efad9b9..944561f 100644
      vm_write32(GCM_CONTROL_GUEST_ADDR + 8, s_ref_q[h % GCM_REF_QLEN]);
      /* stderr, deliberately: [DRAIN] uses printf and stdout is block-buffered
       * when redirected, so its interleaving with an stderr probe is not a
-@@ -1726,6 +1799,45 @@ static int gcm_get_eq_put(void)
+@@ -1726,6 +1842,45 @@ static int gcm_get_eq_put(void)
      return eq;
  }
  
@@ -1052,7 +1104,7 @@ index efad9b9..944561f 100644
  static void gcm_rsx_process_fifo_unlocked(void)
  {
      { static unsigned _n = 0; static unsigned long long _t0 = 0;
-@@ -1913,6 +2025,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1913,6 +2068,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
          u32 type = w >> 29;
  
          if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
@@ -1060,7 +1112,19 @@ index efad9b9..944561f 100644
              /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
               * this word into the FIFO instead of calling any import. Fire the
               * flip (status/count/handler) and STOP this drain so the ticker's
-@@ -2020,7 +2133,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2010,27 +2166,31 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                       }
+                   }
+                   why = "parked";
++                  { static u32 lp; if (lp != s_fifo_getoff) { lp = s_fifo_getoff; gcm_hist_jump('P', s_fifo_getoff, s_fifo_getoff, put); } }
+                   s_park_pass = 1;
+                   break;
+               }
+               if (tgt < s_fifo_getoff) s_fifo_back_jumps++;
++              gcm_hist_jump('J', s_fifo_getoff, tgt, put);
+               s_fifo_getoff = tgt;
+               /* get is the RSX's fetch pointer: a title polling it sees the
+                * GPU leave a segment as soon as the JUMP out of it is taken.
                 * The end of the pass, where get is otherwise published, can
                 * come tens of milliseconds later. GCM_GET_EQ_PUT keeps its
                 * own value. */
@@ -1069,7 +1133,19 @@ index efad9b9..944561f 100644
              continue;
          }
          if ((w & 3) == 2) {                    /* CALL: offset | 2 */
-@@ -2096,6 +2209,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+             { u32 tgt = w & 0x1FFFFFFCu;
+               if (!gcm_io2ea(tgt)) { gcm_fifo_bad_branch("CALL", tgt, w); gcm_fifo_resync_why("unmapped-CALL", &s_fifo_getoff, put); break; }
++              gcm_hist_jump('C', s_fifo_getoff, tgt, put);
+               s_fifo_calloff = s_fifo_getoff + 4;
+               s_fifo_getoff  = tgt; }
+             continue;
+         }
+         if (w == 0x00020000u) {                /* RET */
++            gcm_hist_jump('R', s_fifo_getoff, s_fifo_calloff, put);
+             s_fifo_getoff = s_fifo_calloff;
+             s_fifo_calloff = 0;
+             continue;
+@@ -2096,6 +2256,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                           * its own `put` equals it, which a snapshot from
                           * before the RELEASE never does. GCM_GET_EQ_PUT keeps
                           * publishing put at the end of the pass instead. */
@@ -1077,7 +1153,7 @@ index efad9b9..944561f 100644
                          if (!gcm_get_eq_put())
                              vm_write32(GCM_CONTROL_GUEST_ADDR + 4, s_fifo_getoff + 4 + count * 4);
                          atomic_thread_fence(memory_order_release);
-@@ -2137,6 +2251,27 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2137,6 +2298,27 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_fifo_getoff += 4 + count * 4;
                  continue;
              }
@@ -1105,7 +1181,7 @@ index efad9b9..944561f 100644
              for (u32 i = 0; i < count; i++) {
                  u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);
                  if (!dea) break;
-@@ -2297,26 +2432,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2297,26 +2479,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                       * reports "visible" -- the conservative answer; reading 0
                       * tells the title every queried object is occluded. */
                      if (m == 0x1A8) s_report_dma = vm_read32(dea);
@@ -1133,7 +1209,18 @@ index efad9b9..944561f 100644
                  } else
                      gcm_2d_method(subch, m, vm_read32(dea));
                  }
-@@ -2502,9 +2618,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2403,6 +2566,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+      * per tick (gcm_ref_push/gcm_ref_publish_one above) so every SET_REFERENCE
+      * value stays observable to equality-waiters. The wrap recycle path polls
+      * the drained EA. */
++    if (start_off != s_fifo_getoff || why[0] != 'c') {   /* passes that did something or stopped early */
++        const u32 i = s_ph_i++ & 31u;
++        s_ph[i].start = start_off; s_ph[i].end = s_fifo_getoff; s_ph[i].put = put; s_ph[i].why = why;
++    }
+     if (getenv("GCM_DRAINDBG")) {
+         static int n2 = 0;
+         if (n2++ % s_drain_every == 0)
+@@ -2502,9 +2669,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * to answer one question for a title that reports its ring full while the
       * walker says it is drained: is the title reading `get`, or something else?
       * If the overflow survives this, `get` is not what it consults. */
@@ -1152,7 +1239,7 @@ index efad9b9..944561f 100644
      gcm_ref_publish_one();
      ReleaseSRWLockExclusive(&s_ref_pub_lock);
  }
-@@ -2671,8 +2796,32 @@ u32 cellGcm_display_buffer_count(void)
+@@ -2671,8 +2847,32 @@ u32 cellGcm_display_buffer_count(void)
      return n;
  }
  
@@ -1185,7 +1272,7 @@ index efad9b9..944561f 100644
      /* GCM_FLIPCOUNT=1: every flip, with a timestamp. FLIP_DBG caps at 20 lines,
       * which answers "did it ever flip?" and not "is it still flipping, and how
       * fast?" -- the question that matters when a title stops appearing on
-@@ -3045,7 +3194,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
+@@ -3045,7 +3245,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
           * is mapped. */
          IoMapping* m = find_free_mapping();
          if (m) {
@@ -1194,7 +1281,7 @@ index efad9b9..944561f 100644
              s_io_mapping_count++;
          } else {
              printf("[cellGcmSys] WARNING: auto-map has no free IO mapping slot; "
-@@ -3147,7 +3296,7 @@ s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
+@@ -3147,7 +3347,7 @@ s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
      mapping->ea     = ea;
      mapping->io     = io_offset;
      mapping->size   = size;
@@ -1203,7 +1290,7 @@ index efad9b9..944561f 100644
      s_io_mapping_count++;
  
      populate_offset_table(ea, io_offset, size);
-@@ -3186,7 +3335,7 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
+@@ -3186,7 +3386,7 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
      mapping->ea     = ea;
      mapping->io     = io;
      mapping->size   = size;
@@ -1212,7 +1299,7 @@ index efad9b9..944561f 100644
      s_io_mapping_count++;
  
      populate_offset_table(ea, io, size);
-@@ -4035,7 +4184,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
+@@ -4035,7 +4235,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
       * count then indexes a live slot. */
      IoMapping* m = find_free_mapping();
      if (m) {
@@ -1221,7 +1308,7 @@ index efad9b9..944561f 100644
          s_io_mapping_count++;
      }
      if (!s_config.ioSize) { s_config.ioAddress = ea; s_config.ioSize = size; }
-@@ -4054,6 +4203,7 @@ void cellGcm_syscall_iounmap(u32 io, u32 size)
+@@ -4054,6 +4254,7 @@ void cellGcm_syscall_iounmap(u32 io, u32 size)
   * from a stale offset through whatever the driver has since overwritten. */
  void cellGcm_syscall_set_fifo(u32 put, u32 get)
  {
