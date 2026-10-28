@@ -343,3 +343,8 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
 ## Session du 28 oct. (nuit) — mipmaps
 - Bâtiment qui change de couleur en s'approchant : les textures étaient chargées sans mipmaps (niveau 0 seul). La
   chaîne de mips du jeu est maintenant chargée (TEX_MIPS=0 pour revenir). Moins de scintillement aussi.
+## Session du 28 oct. (nuit, suite) — constantes des fragment programs
+- Murs presque noirs de près et poteaux verts : le cache de shaders était indexé sur le code sans les constantes,
+  mais les constantes étaient écrites en dur -> tous les matériaux d'un même programme prenaient la teinte du
+  premier compilé. Les constantes sont de nouveau lues par draw (b1, fp_k). FP_KBAKE=1 pour l'ancien comportement.
+- DLC : tout le payant présent est licencié ; manquent totalement Sore Spots, Cookie, MoveCntrl (voir NOTES).

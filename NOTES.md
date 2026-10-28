@@ -1435,3 +1435,26 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   any DXT: DXT3/5 cubes get a wrong face stride -- not touched, no such cube seen.)
 - PAIN_FP_EXPR=ID now takes FP_ID_SKIP=<hex>[,..] (e.g. 2E66001, the final pass) so the scene's per-program
   colours reach the screen.
+
+## Fragment-program constants per draw again (28 Oct, night) -- the dark near walls and the green poles
+- The mips did not change the user's building (pink far, almost black near). PAIN draws a building with up to
+  three LOD programs of one template (lightmap tex2@tc7 x ambient cube tex3(-N) + sun x mask x N.L + const, x
+  albedo tex4, then two material tints driven by tex5.z / tex5.y: albedo x lerp(1, k, mask), k = c.rgb x c.a x 2);
+  the nearest one adds a DXT5nm normal map (tex1: x in alpha, y in green). Found with captures + PAIN_FP_EXPR on
+  one program (FP_TEX_FP, now a comma list) reading back each term, and FP_PICK=all (fp_<addr>.hlsl per program).
+- Cause: the pipeline cache is keyed on the program CODE (rsx_fp_code_hash skips the inline constants) because
+  the constants were meant to come from b1 (fp_k[], refilled per draw in vp_record_cb) -- but since the newer
+  decompiler the backend called rsx_fp_decompile_shadow_ex, which BAKES them as literals, and nothing hoisted
+  them. Every draw of a shared program got the first-compiled draw's material constants: the near brick wall
+  the tint of another material (k = 0.43 instead of its own), the street lamps / pillars a green one.
+- Fix: rsx_fp_decompile_buffered_shadow_ex (fp_constants[] in cbuffer b1) with 5 float4 of padding inserted so
+  fp_constants lines up with fp_k at b1[5]; > 64 constants or a failure -> baked as before (logged). The fp_k
+  extraction and the code hash now count a constant on branch instructions too, like the decompiler.
+  FP_KCHECK=1 compares the decompiler's constants with the per-draw extraction at compile time: 109/109 programs
+  identical. FP_KBAKE=1 = the old baked behaviour. FPS unchanged (30 in the start view).
+- Also added: PAIN_FP_EXPR=ID + FP_ID_SKIP, SRGB_SKIP (SRGB_OUT=1 minus the final pass: still washed out, left off),
+  workmp2png.py (RSX_CAP bitmaps to PNG, crop/scale).
+- DLC: every paid EDAT on disk is licensed (Kato-San EU, Elvira + Holiday + Swimsuit, The Hoff + Swimsuit + Tux,
+  Ski Area x3); the rest are license type 3 (free, EP9000-BCES00548_00-PAIN000100000000). 16 of those have no .dec
+  yet (Hard / PAINful / Gold Move modes, HORSE 3/4/Aftermath, PAINGAME): unlocked in play, no RAP needed. The
+  game references three entitlements with no EDAT on disk: PAIN0SORESPOTS01, PAIN0COOKIE00001, PAIN0MOVECNTRL00.
