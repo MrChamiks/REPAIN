@@ -1294,3 +1294,23 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   worse (51, 83) and is removed.
 - Runs are bimodal: now and then a run drops to ~195-216 frames in 8 s with 50 ms frames, whatever the configuration
   -- probably hot threads colliding on one core; judge on 3+ runs per configuration.
+
+## 30 FPS held in the heavy views (28 Oct, night) -- CPU saturation, not code speed
+- The heavy view was CPU-SATURATED (8C/16T, ~12 hot host threads): more SPU lanes beyond MainSpurs:2 were worse
+  (SecondSpurs +2/+3: 45-58 missed), and freeing CPU was the lever. Idle machine, `work\ab760.ps1`, 3 runs each,
+  missed frames (> 34 ms) of ~238 in 8 s, 07.60 Downtown standing start view:
+  * RSX_VF_THREADS (vertex-fetch workers): 3 -> 39-42, 2 -> 19-27, **1 -> 7-11**, 0 (synchronous) -> 103-109.
+    PAIN default is now 1 (port\main.cpp).
+  * with 1 worker: lanes default (SecondSpurs:1,MainSpurs:2) 4, 6, 6; MainSpurs:1 3, 7, 6; MainSpurs:3 13, 10, 7;
+    SecondSpurs:2 13, 9, 4 -> default kept.
+  * PAIN_MAIN_CORE=1 (opt-in, port\main.cpp pain_thread_place): the main PPU thread pinned to the last core's first
+    logical CPU, every other placed thread off that core: 33-39 with 3 workers (vs ~40), 8-17 with 1 worker (no gain).
+- The remaining "missed" frames are 34-38 ms (max 38.3): flip-time jitter, no 50 ms frames any more.
+- Hurt Falls (Axe FreePlay start view, ~35M verts / 20 frames, the heaviest): 0 and 3 missed of ~239.
+- 60 FPS interpolation: with the source at a steady 30, real frames arrive 30-37 ms apart for 286-300 of 300 in
+  flight (FI-S), PERF 29.4-30.07 throughout. `work\fi_queue_sim.py` on logged arrivals (PAIN_FI_LOG=<file>) showed
+  that the present queue needs slack: ~520 hitches in 50 s with an empty queue, 0 with 33 ms. In practice the queue
+  now fills by itself (the replay waits ~8.3 ms per frame for a free swap buffer: PAIN_FI_TIMING "real"), and
+  PAIN_FI_SLACK (default 2 beats) holds the first midpoint longer at an interpolation (re)start or after a > 250 ms
+  stall (a load), when the queue starts empty. Rebuilding the slack in reaction to LATE frames is a feedback loop
+  (tried: the game fell to ~25 FPS) -- only at restarts.

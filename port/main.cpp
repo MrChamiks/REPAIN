@@ -285,6 +285,20 @@ extern "C" void pain_thread_place(int slot)
     if (ovf != 1 || slot < (int)cores || step == 1) cpu = (DWORD)(slot % (int)cores) * step;
     else cpu = (cores - 1 - (DWORD)(slot - (int)cores) % cores) * 2 + 1;
     SetThreadIdealProcessor(GetCurrentThread(), cpu);
+    /* PAIN_MAIN_CORE=1: a whole physical core (the last one) for the main PPU
+     * thread -- hard affinity to its first logical CPU -- and every other placed
+     * thread kept off both of its logical CPUs. Some runs slip into a slow mode
+     * where the main thread itself computes ~40 instead of ~27 ms per heavy
+     * frame (27 Oct): an SMT sibling or a shared core, with ~12 hot threads on
+     * 8 cores and only soft hints. */
+    { static int mc = -1;
+      if (mc < 0) { const char* e = getenv("PAIN_MAIN_CORE"); mc = e && *e == '1'; }
+      if (mc && step == 2 && n <= 64) {
+          const DWORD_PTR all = (n == 64) ? ~(DWORD_PTR)0 : (((DWORD_PTR)1 << n) - 1);
+          const DWORD_PTR core = (DWORD_PTR)3 << (2 * (cores - 1));
+          if (slot == 0) SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << (2 * (cores - 1)));
+          else SetThreadAffinityMask(GetCurrentThread(), all & ~core);
+      } }
 }
 
 /* PAIN's main thread waits for the RSX by spinning on the GCM ref register
@@ -534,6 +548,12 @@ int main(int argc, char** argv)
      * missed frames (> 34 ms) 112-120 -> 53-56 of ~230 (27 Oct). Three more was
      * unstable (52, 118). */
     if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2");
+    /* One vertex-fetch worker instead of 3: the heavy view is CPU-saturated (8C/16T,
+     * ~12 hot threads), and the two extra workers cost the SPU lanes and the main
+     * thread more than they saved the walker. 07.60 Downtown standing start view, 3
+     * interleaved runs each, missed frames (> 34 ms) of ~238 in 8 s: 3 workers 39-42,
+     * 2 workers 19-27, 1 worker 7-11; 0 (synchronous on the walker) 103-109 (28 Oct). */
+    if (!getenv("RSX_VF_THREADS")) _putenv("RSX_VF_THREADS=1");
     /* No network play here: close the boot "connect to the network" dialog as cancelled, so
      * PAIN skips its online init (the "Initialisation De Reseau" screen, the update check,
      * the network-error dialog) and goes straight to the front end. */
