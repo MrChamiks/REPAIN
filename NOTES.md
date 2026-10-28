@@ -1229,6 +1229,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - 28 Oct: Elf (UP9000-NPUA80073_00-PAIN0ELF00000000; Characters_Launchable/Elf, ELF_PLAYER_ENG.bnk and its card
   are in the update already, the licence was the only missing piece).
 - 28 Oct: George Takei (PAIN0GEOGTAKEI01: TakeiSuit, TakeiSamurai, TakeiYoung; models in the update too).
+- 28 Oct: the Mime launcher (PAIN0MIMELAUNC01: Mime.EDAT).
 - 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
