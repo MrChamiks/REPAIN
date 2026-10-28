@@ -1565,3 +1565,11 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   ranges 0.35-0.43 across runs without the cache; no difference attributable to it.
   Not cached: the non-indexed upload_tris_vp / quads / strips (256-byte rows) and fallback-attribute plans.
 
+## Launchers: the verbose log broke the 60 FPS pacing (28 Oct, night)
+- User: torn / jumping images at 60 FPS through PlayPain760.cmd, fine in my test runs. Same exe; the launcher
+  redirects stdout+stderr to work\last_run760.log, and ps3_log.h turns the verbose per-event log ON when stderr is
+  not a TTY: 100 MB / 2M lines a session ([spurs-pm] poll, [WAIT] event_queue_receive, ...) through one FILE lock
+  from every thread -- the starvation ps3_log.h warns about. The test scripts set PS3_VERBOSE=0. PlayPain760.cmd
+  and PlayPain.cmd now set PS3_VERBOSE=0 unless it is already defined.
+- PAIN_FI_SEQ=<dir>[:<count>]: once <dir>/go exists, the next presents (midpoint / real / solo) are written as
+  BMPs right before their Present -- what the screen shows at 60 FPS (PAIN_FI_EVAL shows 30 FPS).
