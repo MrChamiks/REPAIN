@@ -1471,7 +1471,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   loops written inline by the lifter (105 sites; the u16 re-number loop is vcmpgtuh + vadduhm). ppu_vmx.h: SSE
   forms (pshufb lane swap where order matters, sign-flip for unsigned compares), scalar kept as *_ref;
   `work	ests	est_vmx_x86.c` now also checks 15 integer ops (3M random, incl. CR6) -- identical.
-  `work\ppu_vecfast.py workecompiled760` rewrites the existing byte loops to the helpers (idempotent); the
+  `work\ppu_vecfast.py work\recompiled760` rewrites the existing byte loops to the helpers (idempotent); the
   lifter emits the call itself now (PPU_VMX_BYTELOOPS=1: the old loops). Full PPU rebuild ~8 min.
 - RSX walker (85 % -> ~68 %, PAIN_PROF on): vp_record_cb read c0.x back from the just-written constant slot --
   write-combined upload memory, ~70 % of the function in that one uncached load -- now read from the guest state;
