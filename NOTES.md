@@ -1241,6 +1241,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - 28 Oct: Chile, the luchador (PAIN0LUCHADOR001).
 - 28 Oct: the Museum theme (PAIN0MUSEUM00001: Museum, MuseumFreePlay + Hard + PAINful, Bowling; the level data
   is in the update).
+- 28 Oct: Maxine, the R&B girl (PAIN0RANDBGIRL01), Hilde, the female midget viking (PAIN0MIDVIKINGF1).
 - 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
