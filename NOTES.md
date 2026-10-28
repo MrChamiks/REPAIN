@@ -1500,3 +1500,11 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   The spans cover ~29 % of a lane, its CPU is ~72 %: ~43 % of a lane = ~6 us of fixed cost per job OUTSIDE the job
   body (policy-module job fetch, descriptor DMA, atomics, spu_task_launch_check, dispatch). That per-job cost is the
   lever (could nearly halve job 203's ~2.2 cores). Next: break the gap down (what runs between two job spans).
+- CORRECTED (same night): that gap is an artefact. The job spans come from spu_task_launch_check and split a job
+  every time it calls code below LS 0x4000 (the job manager / PM services), so "68k jobs/s" are fragments.
+  `work\prof_injob.py <prof> <map>` on a PAIN_PROF_DEPTH=14 profile classifies each lane sample by its stack:
+  inside a job (a jobmod_3b6e4ed16a69 / j203_ frame) 63 %, outside 37 % -- of which 26.9 % is spurs_pm_worker
+  as the leaf = the worker parked in SleepConditionVariableSRW (the chain has no wait flag). Real dispatch
+  overhead (policy module, kernel, locks) is ~14 % of a lane's busy time; ~86 % is the jobs themselves (lifted
+  code, j203 natives, their DMA: mfc_do_transfer 3.6 %, spu_drain_call 1.5 %). The lever for job 203 is the
+  lifted SPU code quality (and more native fast paths), not the per-job cost.
