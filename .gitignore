@@ -32,6 +32,12 @@
 !/work/tests/
 !/work/recompiled/
 !/work/mods/
+# the user's DLC licences: .rap exported from their PS3, the RIF keys made from them, the small DLC .pkg
+!/work/dlc/
+/work/dlc/*
+!/work/dlc/*.rap
+!/work/dlc/*.rifkey
+!/work/dlc/*.pkg
 
 __pycache__/
 *.pyc
@@ -40,8 +46,12 @@ __pycache__/
 /work/**/*.exe
 /port/**/*.exe
 
-# official title-update data merged by work/update_merge.py: 1.3 GB, rebuilt from the Sony pkgs
-/game/update*/
+# official title-update data merged by work/update_merge.py: 1.3 GB, rebuilt from the Sony pkgs -- except the
+# DLC licence tokens work/install_dlc.py installs (edats/*.EDAT + their .rifkey)
+/game/update*/*
+!/game/update760/USRDIR/
+/game/update760/USRDIR/*
+!/game/update760/USRDIR/edats/
 
 # 07.60 lifted level scripts: 505 MB of generated C++ + images, rebuilt by work/build_level_prx.py (NOTES)
 /port/prx760/
