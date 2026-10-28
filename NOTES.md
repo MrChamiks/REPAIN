@@ -1546,3 +1546,22 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   per-type decode (u8/s16 normalisation divides per component, half floats, the type switch). Content hash of the
   source (rsx_vf_content_hash, serial FNV): ~17 TSC ticks a vertex vs ~65 for the conversion -> a cross-frame
   cache (hits skip the conversion and the upload) is still worth it.
+- Cross-frame vertex cache (RSX_VF_CACHE_MB, default 64; 0 = off). Indexed VP fetches get a ticket
+  (rsx_fetch_vertices_cached); the vertex-fetch worker hashes the fetch first (vf_plan_hash: each slot's format,
+  constant register and place in the source, the row size, the source bytes -- interleaved arrays hashed once per
+  merged range, 4 multiply-rotate lanes) and a key the cache holds skips the conversion. render_frame (workers idle)
+  resolves the tickets: hits get vsrc = 1 and the cache offset, a key that missed in two frames running gets FIFO
+  space and its ring rows are copied in AFTER the frame's draws (end of the replay's list; an evicted entry's bytes
+  may still be read by that frame's draws, its key is gone before the next frame's lookups). The cache buffer is a
+  DEFAULT buffer: COMMON -> GENERIC_READ at the start of the list (buffers decay), -> COPY_DEST for the copies.
+  Replay: VB view per (source, stride); mv_pass reads history / velocity vertices from the cache for hits.
+  RSX_VFC_STAT=1: per-frame hit rate; RSX_VFC_CHECK=1: hits are converted anyway and compared with a CPU shadow of
+  what was cached (slow: reads the write-combined ring). Downtown + Axe with throws, 64 MB and 8 MB (constant
+  wrapping): ~0.8M hits compared, 0 differ (a first version reported false mismatches: the shadow must take the
+  frame's new entries after the comparisons, like the GPU copies). Downtown heavy view: ~800k cacheable vertices
+  a frame, 92 % from the cache; Axe 1.19M, 97 %. Conversion pool 1.45 -> 0.61 Gcycles/s (old FNV hash), 0.39-0.44
+  with the new hash (-70 %; ~1.86M vertices/s still converted). Captures: with / without the cache differ only by
+  animated objects (police car, NPC, signs) -- two runs with the cache are identical (0.04 %). FI eval interp/blend
+  ranges 0.35-0.43 across runs without the cache; no difference attributable to it.
+  Not cached: the non-indexed upload_tris_vp / quads / strips (256-byte rows) and fallback-attribute plans.
+
