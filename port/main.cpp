@@ -333,13 +333,27 @@ static DWORD WINAPI boot_watchdog(LPVOID)
     /* PAIN_WATCHDOG_SECS / PAIN_WATCHDOG_DRAWS (30 / 1): the stretch and the draw ceiling (for tests) */
     const char* es = getenv("PAIN_WATCHDOG_SECS"); const unsigned secs = es ? (unsigned)atoi(es) : 30u;
     const char* ed = getenv("PAIN_WATCHDOG_DRAWS"); const unsigned ceil_d = ed ? (unsigned)atoi(ed) : 1u;
+    /* PAIN_PROF_SLOW=<fps>: when a scene (> 1000 draws) runs under <fps> for 2 s in a row, sample every
+     * thread for 4 s into work\slow_prof_<n>.txt (three at most, 20 s apart): where a slowdown that comes
+     * and goes (debris piling up) spends its time, without guessing when to profile. */
+    const char* esl = getenv("PAIN_PROF_SLOW"); const unsigned slow_fps = esl ? (unsigned)atoi(esl) : 0u;
+    unsigned slow_run = 0, slow_n = 0; int slow_next = 0;
     for (int t = 0;; t++) {
         Sleep(1000);
         const unsigned flips = cellGcm_flip_request_count();
-        const int flowing = flips - last_flips >= 10;      /* the game is presenting */
+        const unsigned fps = flips - last_flips;
+        const int flowing = fps >= 10;      /* the game is presenting */
         last_flips = flips;
         const unsigned d = rsx_dbg_last_draws();
         if (d > most) most = d;
+        if (slow_fps && d > 1000 && fps < slow_fps) {
+            if (++slow_run >= 2 && slow_n < 3 && t >= slow_next) {
+                char path[64]; snprintf(path, sizeof path, "slow_prof_%u.txt", ++slow_n);
+                fprintf(stderr, "[slowprof] %u FPS for 2 s at t=%d s (%u draws): sampling 4 s into %s\n", fps, t, d, path);
+                pain_prof_trigger(4.0, path);
+                slow_next = t + 20; slow_run = 0;
+            }
+        } else slow_run = 0;
         if (t < 10 || !flowing) { run = 0; continue; }
         if (d <= ceil_d) run++; else run = 0;
         if (run == secs) {

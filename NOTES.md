@@ -1634,3 +1634,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Next: when a stall_prof / [stuck] report comes in (the user's sessions or work\freezehunt760.ps1), read where get
   loops vs where the game's put / current context point.
 
+## "23-25 FPS once the map is wrecked, mostly in the heavy view" (28 Oct, late night)
+- work\wreck760.ps1 -Name x [-Throws 20] [-Env @{}]: Downtown, X every 5 s (debris piles up), then 15 s on the
+  standing view; PAIN_PROF_SLOW=<fps> (port/main.cpp, in the watchdog loop): a scene (> 1000 draws) under <fps>
+  for 2 s -> a 4 s sample of every thread into work\slow_prof_<n>.txt (three at most).
+- First series showed 18-22 FPS stretches with the RSX thread idle 70-97 % ("guest" in PERF: the game, not the
+  renderer) -- but a second test instance was running at the same time (two of my scripts overlapped and killed
+  each other's game through the shared live.pid). Clean run, 24 throws: heavy view after the wreckage 47 s at
+  30.0 FPS mean, no second under 29. Not reproduced. My test instances may also have been running while the user
+  played tonight (each one takes several cores).
+
