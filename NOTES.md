@@ -1666,3 +1666,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   30.0 FPS mean, no second under 29. Not reproduced. My test instances may also have been running while the user
   played tonight (each one takes several cores).
 
+## Releases: the playable build (28 Oct, late night)
+- The heavy data stays out of git; a GitHub release carries the playable 07.60 build instead.
+  `work\make_release.py` packs five zips (each < 2 GB, the asset limit; ~4.5 GB): 1 programme (exe + app-local
+  VC++ runtime msvcp140 / vcruntime140(_1) copied from System32, PlayPain760.cmd, EBOOT_0760.ELF, prx760_lifted
+  *.bin -- read at run time --, work\mods, LISEZMOI.txt), 2 disc (minus CacheData.pak and PS3_UPDATE), 3 CacheData.pak,
+  4 update760 (DLC licences included), 5 update760_install (minus autorun.txt). Saves (work\gamedata) and settings
+  are not packed. Checked: all five extracted into an empty folder boot straight into Downtown (5079 draws).
+- `work\gh_release.py <tag> <title> <notes.md> <assets...>` creates the release at main and uploads the assets
+  through the REST API with git's own github.com credential (no gh CLI). First: v0.760-2026.10.28.
+
