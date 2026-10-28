@@ -1490,3 +1490,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   ~38 %, emulation overhead ~30 % (policy module 10 %, DMA/channels ~5 %, indirect branches ~4 %).
 - `work\cpuab760.ps1 -Configs ...`: interleaved process/thread CPU per config (too noisy on a busy machine for
   < 5 % changes -- use the PAIN_PROF shares). One run of 4 hung at the level start (draws: 1): the known boot hang.
+
+## Job 203 lanes: per-job overhead (28 Oct, night) -- findings, nothing changed yet
+- Idle machine baseline (Discord/Overwolf/Battle.net closed, ~7 % background): heavy view 10-11 missed of ~238 (30 FPS).
+- Busy time of the 3 job-203 lanes (PAIN_PROF, heavy view): job code 37 %, j203 natives 18 %, policy module 15 %,
+  indirect branches 7.4 % (already memoised fast path), DMA ~5 %, channels ~4 %, lock-line lock 2.6 %, drain 2.2 %.
+- PS3_FTRACE (auto760_ab_base_2_trace.txt): kind 4 (SPU_BUSY) spans per job run, who = 1828/1960/1508 (one per lane),
+  image 0xCB: ~544k spans per lane in 8 s = ~68k jobs/s = ~2270 per frame per lane; mean 4.3 us, half < 2 us.
+  The spans cover ~29 % of a lane, its CPU is ~72 %: ~43 % of a lane = ~6 us of fixed cost per job OUTSIDE the job
+  body (policy-module job fetch, descriptor DMA, atomics, spu_task_launch_check, dispatch). That per-job cost is the
+  lever (could nearly halve job 203's ~2.2 cores). Next: break the gap down (what runs between two job spans).
