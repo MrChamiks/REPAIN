@@ -331,3 +331,12 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   exe. Corrigé ; FPS à re-mesurer machine au repos (l'utilisateur jouait à WoW pendant la session).
 - fieval760.ps1 -Theme <Axe|Downtown|...>. Reste : ombres qui scintillent, particules/sprites, géométrie fine ;
   idées utilisateur : mode 120 FPS (3 images intermédiaires), FSR/DLSS (les vecteurs servent aussi), CPU Steam Deck.
+## Session du 28 oct. (soir) — membres de Jarvis et catapulte
+- Retour utilisateur : artefacts sur le perso et la catapulte. Trois causes corrigées : appariement des draws
+  (le SPU élimine des triangles/sommets différents à chaque image -> index exact + spatial au lieu des compteurs),
+  vecteurs objets « splattés » à mi-chemin (les membres qui bougent plus que leur largeur étaient perdus),
+  chemin rigide sans historique (catapulte, lancer : vecteurs dès la 1re image du mouvement).
+- A/B apparié : pixels des objets -21 % (Downtown), -32 % (Axe). Outils : PAIN_FI_OVDBG=1 (teinte), PAIN_FI_MVLOG,
+  PAIN_FI_VTXDUMP, `workiab.py`. Reste : maillages skinnés dont le nombre de sommets change (pas d'appariement
+  par attribut stable), flou résiduel aux extrémités, zones découvertes.
+- Écran utilisateur : 120 Hz.

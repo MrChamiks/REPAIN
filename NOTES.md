@@ -1386,3 +1386,37 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   through the velocity pass) vs the camera vectors alone: -1.7 % Axe, +0.3 % Downtown -> with the world's camera the
   camera vectors are as exact as per-draw ones for static geometry; what is left is occlusion, shading changes
   (shadow flicker), particles/sprites and thin geometry, not vectors.
+
+## 60 FPS image quality: Jarvis' limbs and the catapult (28 Oct, evening)
+- User: still artefacts on the character himself and on the catapult. Dumps (PAIN_FI_DUMP now takes
+  `<dir>:<every>:<count>[:<first frame>]`) + the debug tint PAIN_FI_OVDBG=1 (green: the pixel took an object
+  vector, red: its two warped samples disagreed and the real frame was shown) showed three causes.
+- (1) Matching. In flight the SPU culls other triangles every frame: ~30 % of the scene draws change index
+  count, some vertex count, whole draws come and go. The key no longer holds counts (programs, target,
+  viewport, first texture); the previous self is looked up first among the same key + vertex bytes (exact
+  chain: still geometry), else among the same key whose origin (own transform x (0,0,0,1)) was in the 2x2x2
+  nearest 4-unit cells, nearest own transform, ties to the same bytes / nearest vertex count; rejected beyond
+  0.05 relative or when the vertex counts differ by half. (A first try with occurrence order paired neighbours
+  -- props of one kind placed through c100..c103 alone -- and gave them each other's constants.) Vertex history
+  only when the vertex count is the same (most culling drops triangles, not vertices).
+- (2) Gathering at the midpoint missed limbs. The midpoint read N's object vectors at x + v/2, iterated: an arm
+  that moved further than its own width was found nowhere, the synthesis tore it. Now the object vectors are
+  SPLATTED forward (fi_sclr/fi_vclr/fi_splat1/fi_splat2, blocks 20-23, FI_SD R32_UINT + FI_SV RGBA16F): every
+  object pixel of N lands on the 4 pixels around p - v/2, nearest depth wins (InterlockedMin on the depth's
+  bits, then the winner writes its vector); fi_camv takes FI_SV at the midpoint (holes: the mean of the
+  neighbours when 5 of 9 have one), and no longer gathers FI_OV. PAIN_FI_P splat (22).
+- (3) A draw that starts moving had no history (only moving draws keep one): no vector on the catapult's
+  first frames, nor at the launch. Rigid path: without history, the velocity VS maps this frame's clip
+  position with Cam_prev x W'_prev x MVP^-1 (root constants, vk.w = 2): exact for anything placed through its
+  MVP, no copy needed. The history (exact, also for constants-driven deformation) takes over the next frame.
+- Jarvis' draws keep their vertex bytes and move through their constants (12 draws sharing one transform);
+  skinned meshes whose vertex count changes still get no vertex correspondence (would need matching by a stable
+  attribute, e.g. texcoords; attribute 1 looks like one) -- not done.
+- Paired A/B (eval N-2 -> N, A = everything, B = no object vectors), moving windows: Downtown whole frame -2.5 %,
+  moving objects -21 %; Axe -6.3 % / -32 %. Per frame in flight: ~60-180 draws redrawn (2-11 rigid), 13-29k
+  history vertices. Eval at a camera jolt (the launch) stays high for everything: the eval's 2-frame span
+  assumes even motion.
+- Tools: PAIN_FI_MVLOG=<first frame>:<frames> (matched draws near the screen centre and what the matching made of
+  them), PAIN_FI_VTXDUMP=<file>:<fp hex>:<first>:<n> (decoded vertices of one fragment program's draws),
+  `work\fiab.py <run>...` (paired A/B summary of fieval760 runs, incl. the moving objects' pixels).
+- The user's display runs at 120 Hz ([FI] ready: sync interval 2) -- relevant for a 120 FPS mode (3 midpoints).
