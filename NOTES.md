@@ -1235,6 +1235,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   AndyDickSuit).
 - 28 Oct: Mae Ryder, the cowgirl (PAIN0COWGIRL0001), Jay, the drill sergeant (PAIN0DRILLSARGE0), Fat Princess
   (PAIN0FATPRINCES0), Flavor Flav (PAIN0FLAVORFLAV0: Pink, Red, Yellow).
+- 28 Oct: Fluffer the cat (PAIN0FLUFFERCAT0).
 - 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
