@@ -348,3 +348,9 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   mais les constantes étaient écrites en dur -> tous les matériaux d'un même programme prenaient la teinte du
   premier compilé. Les constantes sont de nouveau lues par draw (b1, fp_k). FP_KBAKE=1 pour l'ancien comportement.
 - DLC : tout le payant présent est licencié ; manquent totalement Sore Spots, Cookie, MoveCntrl (voir NOTES).
+## Session du 28 oct. (nuit, fin) — CPU, premier passage
+- Vue lourde : ~6,5-8 cœurs occupés. Gains côté émulateur graphique : thread RSX 85 -> ~68 %, replay 54 -> ~42 %
+  (relecture de mémoire GPU write-combined, hachages par draw, somme de contrôle des textures en rotation).
+  PPU : opérations vectorielles entières en SSE (comparaisons + add/sub, `work\ppu_vecfast.py`).
+- Reste (gros) : job SPU 203 (3 x 72 %), jobs MainSpurs (~1,5 cœur), conversion des sommets (cache inter-images à
+  faire), verrou global des lignes atomiques. Détails : NOTES « CPU for the Steam Deck ».

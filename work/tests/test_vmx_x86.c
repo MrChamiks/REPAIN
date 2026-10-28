@@ -1,4 +1,4 @@
-/* x86 VMX float ops against their scalar _ref forms. */
+/* x86 VMX float and integer ops against their scalar _ref forms. */
 #include <stdio.h>
 #include <stdint.h>
 #include "ppu_vmx.h"
@@ -35,6 +35,16 @@ int main(void) {
         vmx_vsubfp(r1, a, b, vscr);  vmx_vsubfp_ref(r2, a, b, vscr);  chk("vsubfp", r1, r2, vscr);
         vmx_vmaddfp(r1, a, b, c, vscr);  vmx_vmaddfp_ref(r2, a, b, c, vscr);  chk("vmaddfp", r1, r2, vscr);
         vmx_vnmsubfp(r1, a, b, c, vscr); vmx_vnmsubfp_ref(r2, a, b, c, vscr); chk("vnmsubfp", r1, r2, vscr);
+        /* integer: raw random bytes, with some lanes made equal so the == / > edges are hit */
+        for (int i = 0; i < 16; i++) { a[i] = (uint8_t)rnd(); b[i] = (rnd() & 3) ? (uint8_t)rnd() : a[i]; }
+        #define ICMP(op) { uint32_t c1 = vmx_##op(r1, a, b), c2 = vmx_##op##_ref(r2, a, b); chk(#op, r1, r2, 0); \
+            if (c1 != c2 && fails++ < 20) printf("FAIL %s cr6 %X want %X\n", #op, c1, c2); }
+        ICMP(vcmpequb) ICMP(vcmpequh) ICMP(vcmpequw) ICMP(vcmpgtub) ICMP(vcmpgtuh) ICMP(vcmpgtuw)
+        ICMP(vcmpgtsb) ICMP(vcmpgtsh) ICMP(vcmpgtsw)
+        #define IBIN(op) { vmx_##op(r1, a, b); vmx_##op##_ref(r2, a, b); chk(#op, r1, r2, 0); }
+        IBIN(vaddubm) IBIN(vsububm) IBIN(vadduhm) IBIN(vsubuhm) IBIN(vadduwm) IBIN(vsubuwm)
+        if (!(it & 63)) { uint8_t z[16] = {0}; uint32_t c1 = vmx_vcmpequb(r1, a, a), c2 = vmx_vcmpequb_ref(r2, a, a);
+                          if (c1 != c2) fails++; c1 = vmx_vcmpgtub(r1, z, a); c2 = vmx_vcmpgtub_ref(r2, z, a); if (c1 != c2) fails++; }
     }
     printf("%s (%d failures)\n", fails ? "FAILED" : "all ok", fails);
     return fails != 0;

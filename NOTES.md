@@ -1458,3 +1458,35 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   Ski Area x3); the rest are license type 3 (free, EP9000-BCES00548_00-PAIN000100000000). 16 of those have no .dec
   yet (Hard / PAINful / Gold Move modes, HORSE 3/4/Aftermath, PAINGAME): unlocked in play, no RAP needed. The
   game references three entitlements with no EDAT on disk: PAIN0SORESPOTS01, PAIN0COOKIE00001, PAIN0MOVECNTRL00.
+
+## CPU for the Steam Deck: first pass (28 Oct, night)
+- Where the CPU goes, 07.60 Downtown standing start view (~22M verts / 20 frames, 30 FPS; machine NOT idle:
+  Discord/Overwolf/Blitz/Battle.net ~19 % in the background): ~6.5-8 cores busy. `work\cpu_threads.py <prof> <map>
+  <cpu.csv>` joins OS thread times (measured over the PAIN_PROF window) with the sampler's symbols: main PPU ~75 %,
+  job 203 (geometry) 3 lanes x ~72 %, RSX walker ~85 %, vertex-fetch worker ~56 %, replay ~54 %, MainSpurs jobs
+  ~1.5 cores, SPU task pool (Havok) 6 x ~14 %. No idle spinning: every thread's CPU equals its non-wait share.
+  A lighter view (5M verts) instead showed the main thread's sorted u16 index array maintenance (func_0053CBA4 /
+  CC68 / EB20, a sweep-and-prune-like insert + re-number) at ~22 % of its busy time.
+- PPU: integer VMX had no x86 form -- vcmpgt*/vcmpeq* went through scalar helpers, vadd*m/vsub*m through per-byte
+  loops written inline by the lifter (105 sites; the u16 re-number loop is vcmpgtuh + vadduhm). ppu_vmx.h: SSE
+  forms (pshufb lane swap where order matters, sign-flip for unsigned compares), scalar kept as *_ref;
+  `work	ests	est_vmx_x86.c` now also checks 15 integer ops (3M random, incl. CR6) -- identical.
+  `work\ppu_vecfast.py workecompiled760` rewrites the existing byte loops to the helpers (idempotent); the
+  lifter emits the call itself now (PPU_VMX_BYTELOOPS=1: the old loops). Full PPU rebuild ~8 min.
+- RSX walker (85 % -> ~68 %, PAIN_PROF on): vp_record_cb read c0.x back from the just-written constant slot --
+  write-combined upload memory, ~70 % of the function in that one uncached load -- now read from the guest state;
+  the slot copy covers c0..cmax-1 (cmax = highest vp_c[] the program reads, >= 114 for the interpolation's camera,
+  512 with relative addressing; VP_CB_FULL=1 = all). mv_sample (object-vector vertex signature) ran on every draw
+  even with the interpolation off, 16 vertices hashed a byte at a time: now only with interp + objv, 4 vertices
+  word-wise. vp_hash_ucode (the per-draw VS cache key -- PAIN re-uploads its VP before almost every draw) hashes
+  8 bytes a step. Index rebasing: AVX2 byteswap/min/max/subtract.
+- Replay (54 % -> ~42 %): the held-texture check (tex_csum, ~1024 scattered loads per texture per frame) was 58 % of
+  the thread; it now checks one interleaved quarter per frame against that quarter's own sum (tex_csum_part):
+  a texture replaced whole is still caught the next frame, a local change within 4 (TEX_CSUM_FULL=1: every frame).
+  PERF tex 20 % -> 10 %.
+- Not done: the vertex fetch worker (~56 %) is store-bandwidth bound (already trimmed to the VP's input mask);
+  only a cross-frame cache of unchanged vertex data would cut it. The global lock-line spinlock (spu_lockline_lock,
+  ~2.3 % of a job-203 lane, 43 call sites, some multi-line) would want striping. Job 203 lanes: job code + natives
+  ~38 %, emulation overhead ~30 % (policy module 10 %, DMA/channels ~5 %, indirect branches ~4 %).
+- `work\cpuab760.ps1 -Configs ...`: interleaved process/thread CPU per config (too noisy on a busy machine for
+  < 5 % changes -- use the PAIN_PROF shares). One run of 4 hung at the level start (draws: 1): the known boot hang.

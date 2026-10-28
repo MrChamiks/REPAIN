@@ -26,5 +26,5 @@ for l in open(prof):
     per[p[0]][k] += n
 for t, c in sorted(per.items(), key=lambda kv: -(sum(kv[1].values()) - kv[1]['wait'])):
     tot = sum(c.values()); busy = tot - c['wait']
-    if busy < 0.15 * tot: continue
+    if busy < 0.05 * tot: continue
     print(f'thread {t}: busy {100*busy/tot:.0f}%  ' + '  '.join(f'{k} {100*v/tot:.1f}%' for k, v in c.most_common() if k != 'wait'))
