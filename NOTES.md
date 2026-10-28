@@ -1237,6 +1237,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   (PAIN0FATPRINCES0), Flavor Flav (PAIN0FLAVORFLAV0: Pink, Red, Yellow).
 - 28 Oct: Fluffer the cat (PAIN0FLUFFERCAT0).
 - 28 Oct: Fannie, the granny launcher (PAIN0GRANNYLAU01: Granny.EDAT).
+- 28 Oct: Squadder, the Hate Squad guy (PAIN0H8SQUADGUY0).
 - 60 FPS ghosting (user screenshot: doubled windows/arches while flying past a wall, x2 internal resolution): the
   coarse motion search radius (PAIN_FI_P r16 = 7 at the 1/16 level) is in backbuffer pixels, which are s_rs x the
   guest frame; fast motion at x2 left the window and the synthesis fell back to a blend. r16 now scales with s_rs.
