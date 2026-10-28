@@ -1420,3 +1420,18 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   them), PAIN_FI_VTXDUMP=<file>:<fp hex>:<first>:<n> (decoded vertices of one fragment program's draws),
   `work\fiab.py <run>...` (paired A/B summary of fieval760 runs, incl. the moving objects' pixels).
 - The user's display runs at 120 Hz ([FI] ready: sync interval 2) -- relevant for a 120 FPS mode (3 midpoints).
+
+## Textures: the guest mip chains (28 Oct, night)
+- User: a brick building changes colour as the camera approaches (far: pale pink bricks, light windows; near: dark
+  red-brown, dark windows), while its white painted patch stays the same -> the brick TEXTURE changes, not the light.
+  Ruled out: texture gamma bits (TEX_GAMMA_DBG: none in PAIN), dynamic shadows (SHADOW_OFF=1: the same), the final
+  pass fog (fp 0x02E66001 = lerp(colour, 0.7, saturate((linear depth - 150) / 2500)); with the Y16_X16 X = 0 rule
+  it never applies). Cause: vp_upload_tex_slot uploaded level 0 only (MipLevels 1), so distant geometry sampled
+  full-resolution texels -- the thin light joints dropped out and the wall read darker/redder than the game's far
+  LOD model, whose small texture is the averaged (pink) look. Now the guest's own mip chain is uploaded (levels
+  tight one after the other; a cube face is a whole pyramid), swizzled and DXT layouts, GetCopyableFootprints for
+  the upload layout, one copy per subresource, SRVs with every level; trilinear static samplers pick them.
+  TEX_MIPS=0 = level 0 only. (The cube face size formula used bpp == 8 to tell DXT1 from DXT3/5 while bpp is 1 for
+  any DXT: DXT3/5 cubes get a wrong face stride -- not touched, no such cube seen.)
+- PAIN_FP_EXPR=ID now takes FP_ID_SKIP=<hex>[,..] (e.g. 2E66001, the final pass) so the scene's per-program
+  colours reach the screen.

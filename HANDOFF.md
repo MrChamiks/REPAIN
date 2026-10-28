@@ -340,3 +340,6 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   PAIN_FI_VTXDUMP, `workiab.py`. Reste : maillages skinnés dont le nombre de sommets change (pas d'appariement
   par attribut stable), flou résiduel aux extrémités, zones découvertes.
 - Écran utilisateur : 120 Hz.
+## Session du 28 oct. (nuit) — mipmaps
+- Bâtiment qui change de couleur en s'approchant : les textures étaient chargées sans mipmaps (niveau 0 seul). La
+  chaîne de mips du jeu est maintenant chargée (TEX_MIPS=0 pour revenir). Moins de scintillement aussi.
