@@ -1314,3 +1314,75 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   PAIN_FI_SLACK (default 2 beats) holds the first midpoint longer at an interpolation (re)start or after a > 250 ms
   stall (a load), when the queue starts empty. Rebuilding the slack in reaction to LATE frames is a feedback loop
   (tried: the game fell to ~25 FPS) -- only at restarts.
+
+## 60 FPS image quality: camera motion vectors (28 Oct, morning)
+- User: "artefacts visuels, partout, régulièrement" (doubled edges, shimmer, smearing). Not a pacing issue.
+- PAIN's scene programs keep the camera VIEW-PROJECTION in vertex constants c0..c3 (identical for all ~4270 colour-pass
+  draws of a heavy frame), the per-object MVP in c100..c103, the world matrix in c104..c107 (identity for ~65 %),
+  a light/shadow matrix in c108..c111, fog in c112, the camera position in c113 (VPC_DUMP=<path>:<ms after the
+  level mark>:<passes> dumps every draw's target/zeta/constants; work's analysis found it). Scene depth = zeta
+  0x1690000 (1280x720 x scale), GL depth convention (ndc z = 2d - 1: the epilogue maps z to 0.5 z + 0.5 w).
+- rsx_d3d12_backend.c: the replay notes, per zeta, the full-screen draws (fi_cam_note); fi_prepare takes the busiest
+  zeta's last draw's c0..c3, copies the scene depth to FI_DCUR (fi_zcopy; DPREV/DPREV2 keep history), builds
+  VP_prev * VP_cur^-1 and back in double (fi_reproj) and fi_camv computes per pixel, at the MIDPOINT (4 fixed-point
+  steps), the motion static geometry made: from N's depth (xy) and from N-1's (zw). fi_synth takes both as extra
+  candidates with their error x cambias (default 0.35: preferred). PAIN_FI_CAM=0 disables. Root constants 8 -> 48
+  (m, n matrices, cam, opt).
+- Quality tooling: PAIN_FI_EVAL_AB=1 (B = without the camera) or PAIN_FI_PB="bicubic,selbias,camf,zerof,zerom,camon,
+  dclam,border" (B = other synthesis settings) synthesises the SAME frames twice and reports both errors ->
+  paired A/B, independent of the scene. `work\fieval760.ps1 -Name x [-Env @{...}]` (Downtown, Jarvis fired, per
+  window A/B/blend/repeat). PAIN_FI_DUMP=<dir>:<every n>:<count> writes mid/truth/N-2/N raw frames,
+  `work\fi_dump.py <dir>` -> PNGs + error maps, `work\fi_crop.py <dir> dNN x y w h [zoom] [a,b]` full-res crops.
+- Paired results (error /255 vs the real N-1, flight windows): camera vectors -22..-35 %; border mode (content
+  entering the frame: camera vector taken as is, one-sided sample) -5..-7 % in fast flight; bicubic (Catmull-Rom)
+  -7..-10 % in moderate motion; cambias 0.7 -> 0.5 -> 0.35 -2..-4 % each. Neutral or worse, left off: zero-vector
+  preference (zerof/zerom), mean-removed matching (dclam). Fast-flight window ~10.3 -> ~6.
+- Seen in the dumps: (1) a near-still view showed blur/shift on fine textures (sub-pixel vectors winning over zero
+  through bilinear low-pass) -- bicubic + the camera vector (exactly 0 there) address it; (2) PAIN's dynamic
+  shadows FLICKER on some facades from frame to frame (hotel entrance lit / shadowed / lit: the shadow acne, see
+  "Shadow mask" above) -- a rendering bug visible at 30 FPS too, which the interpolation turns into texture soup;
+  RSX_SHADOW_EPS=0.05 did not obviously remove it; (3) still wrong: objects with their own motion (Jarvis at the
+  launch, the train, thin scaffolding) -- next step would be per-object vectors from c100..c103 of matched draws.
+- The game's own motion is even: PAIN_FI_CAMLOG=<file> (camera position per frame) + `work\camlog.py`: 222 moving
+  frames, every step 1.00 +- 0.04 of the local mean.
+- "22 FPS in the heavy view" (user, same morning): League of Legends' client (~17 % of the CPU at idle) + a test
+  instance of mine running at the same time. Old vs new exe interleaved on a quiet machine: 11, 10 vs 14, 7 missed
+  of ~233 -- no regression (ab760.ps1 now takes EXE=<path> in a config; autorun760.ps1 -Exe).
+  CORRECTION (28 Oct, afternoon): autorun760.ps1 ignored -Exe (hard-coded path) until then, so that "old vs new"
+  run measured the SAME exe twice; the absence of a regression is NOT established. Fixed; to be re-measured on an
+  idle machine.
+## 60 FPS image quality: per-object motion vectors + the world's camera (28 Oct, afternoon)
+- What moves on its own, per frame (VPC_DUMP, now with attribute 0's array/stride/type, vertex+index counts and a
+  hash of its first 256 bytes; `work\vpc_motion.py`, `work\vpc_skin.py`, `work\vpc_cam.py`): main-pass draws match
+  frame to frame by (target, programs, viewport, occurrence) -- ~4260 of ~4265. ~1600 come from the same array with
+  the same bytes; ~1400 from ANOTHER array each frame but the same bytes (the SPU streams them); ~1070 with other
+  bytes every frame: ~850 sprites of 6 vertices (rebuilt facing the camera) and the SPU-skinned meshes (Jarvis,
+  ragdolls). No bone palettes in the constants (lines < 1 KB): skinning is on the SPU, so per-object vectors need
+  the previous VERTICES, not only the previous constants.
+- Frame layout: shadows (zeta 0x1E10000) and the world geometry (rt 0xF10000, ~2000 draws, identity world matrix)
+  come first and go through c100..c103 alone -- their c0..c3 still hold the PREVIOUS frame's camera; the rest of
+  the pass (rt 0x790000) reloads c0..c3. On Downtown the pass's last c0..c3 is the world's camera; on Axe it never
+  is (299 of 300 frames): the camera vectors were wrong on Axe. fi_cam_note now also counts the MVPs of the draws
+  with an identity world matrix and fi_prepare takes the most common one as the camera (>= 32 votes; else the last
+  c0..c3; PAIN_FI_CAMVOTE=0 = old behaviour; eval prints [FI-CAM] how often they differ).
+- mv_pass (rsx_d3d12_backend.c, after fi_zcopy): per frame a table of the scene draws (key, hash of c104..c107,
+  sampled attribute-0 bytes (mv_sample: 16 vertices of the fetched range), inv(camera) x MVP); a draw MOVED when
+  one of the three changed vs the matched draw of N-1 (eval: N-2) with the same vertex count (sprites <= 6
+  vertices excluded). Moving draws copy their constant slot and, when their vertices changed, their vertex range
+  into a 3-frame GPU ring (1024 slots x 8448 B, 64k vertices x 256 B); from the next frame on they are drawn again
+  into FI_OV (RGBA16F, a render target) with a velocity VS = the decompiled VP's body twice (mv_vs_src: second copy
+  on vp_cp[] = b1, the previous constants, and v[0] from stream 1 = the previous vertices), no depth buffer: the PS
+  keeps a fragment only where its depth matches FI_DCUR (tolerance mvtol + 2 x slope), writes (cur - prev) in
+  frame pixels, z = 1. fi_camv: where FI_OV is set, its vector replaces the camera reprojection in the fixed-point
+  iteration, and (objdrop) the N-1-depth candidate is dropped. Velocity PSOs are built lazily, one per frame.
+- Cost: 35-160 moving draws a frame on Downtown/Axe flight, 30-110 redrawn, ~10k history vertices (3-4 MB of GPU
+  copies). The first version counted 450-930: inv(the draw's OWN c0..c3) x MVP drifted for the world geometry
+  (stale c0..c3, see above) -- now taken against the frame's camera.
+- Params (PAIN_FI_P, 22 values): objv (19; 0 off, 2 = every matched draw, a diagnostic), mvtol (20, 1e-5), objdrop
+  (21). PAIN_FI_PB's 9th value = B's objv (B's camera vectors are recomputed). Eval now also prints the error on the
+  moving objects' pixels only (FI_OV set; block 19, fi_emask).
+- Results (paired, eval N-2 -> N): on the moving objects' pixels -10..-57 % (Axe 7.7 -> 3.3, 20.8 -> 13.0, 23.0 ->
+  16.8; Downtown 20.2 -> 14.2, 8.8 -> 5.7); whole frame -1..-2 % (they cover 0.2-2.6 % of it). objv=2 (every draw
+  through the velocity pass) vs the camera vectors alone: -1.7 % Axe, +0.3 % Downtown -> with the world's camera the
+  camera vectors are as exact as per-draw ones for static geometry; what is left is occlusion, shading changes
+  (shadow flicker), particles/sprites and thin geometry, not vectors.

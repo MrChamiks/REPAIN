@@ -307,3 +307,27 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   l'utilisateur.
 - Outils : `work\ab760.ps1` (A/B entrelacé), `PAIN_FI_LOG` + `work\fi_queue_sim.py` (modèle de la file).
 - Suite possible : les autres chantiers (piliers verts, retrait de la 03.43, Steam Deck : moins de threads).
+
+## Session du 28 oct. (matin) — qualité de l'image interpolée (vecteurs caméra)
+- Symptôme utilisateur : artefacts visuels partout (contours dédoublés, scintillement), pas de saccades.
+- La matrice vue-projection de la caméra est dans les constantes c0..c3 de toutes les passes de scène ; avec la
+  profondeur (zeta 0x1690000), l'interpolation calcule le vrai mouvement du décor par pixel (fi_zcopy, fi_camv) et
+  l'ajoute comme candidat privilégié. + mode bords, + bicubique. Erreur en vol rapide ~10,3 -> ~6 (A/B apparié).
+- Outils : `work\fieval760.ps1`, PAIN_FI_EVAL_AB / PAIN_FI_PB (A/B sur les mêmes frames), PAIN_FI_DUMP +
+  `work\fi_dump.py` / `fi_crop.py`, VPC_DUMP, PAIN_FI_CAMLOG + `work\camlog.py`. Détails : NOTES « 60 FPS image quality ».
+- Reste : objets à mouvement propre (Jarvis au lancer, train) ; scintillement des ombres dynamiques (bug de rendu).
+- Piège : `git stash` dans ps3recomp met de côté TOUT le patch PAIN (rebuild complet) -- ne pas l'utiliser pour
+  un A/B ; reprendre un seul fichier depuis `git show HEAD:<f>` + `git apply --include=<f> ../patches/...`.
+- Piège : `rsx_d3d12_backend.c` est en CRLF dans l'arbre (autocrlf) ; les scripts de remplacement doivent normaliser.
+## Session du 28 oct. (après-midi) — vecteurs par objet + bonne caméra
+- Les objets qui bougent seuls (Jarvis, ragdolls, train, props) sont redessinés dans une passe « vitesse »
+  (mv_pass) avec leur propre vertex program exécuté deux fois : constantes + sommets de N et de N-1 (historique
+  GPU sur 3 images ; le skinning est fait par le SPU, donc les sommets changent). Erreur sur leurs pixels -10..-57 %.
+- Caméra : sur Axe, le dernier c0..c3 de la passe n'était jamais la caméra du décor -> vecteurs caméra faux sur
+  Axe. On prend maintenant la MVP la plus fréquente des draws à matrice monde identité (le décor).
+- Coût : 30-110 draws redessinés par image (avant correction du critère : 500+). Tout est désactivable :
+  PAIN_FI_P (objv/mvtol/objdrop), PAIN_FI_CAMVOTE=0, PAIN_FI_CAM=0. Détails : NOTES « per-object motion vectors ».
+- Correction : autorun760.ps1 ignorait -Exe -> l'A/B FPS ancien/nouvel exe du matin a mesuré deux fois le même
+  exe. Corrigé ; FPS à re-mesurer machine au repos (l'utilisateur jouait à WoW pendant la session).
+- fieval760.ps1 -Theme <Axe|Downtown|...>. Reste : ombres qui scintillent, particules/sprites, géométrie fine ;
+  idées utilisateur : mode 120 FPS (3 images intermédiaires), FSR/DLSS (les vecteurs servent aussi), CPU Steam Deck.

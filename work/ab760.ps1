@@ -3,8 +3,9 @@
 param([hashtable]$Configs, [int]$Rounds = 1)
 foreach ($r in 1..$Rounds) { foreach ($k in ($Configs.Keys | Sort-Object)) {
     $n = "ab_${k}_$r"; $tr = "D:\PainRecomp\work\auto760_${n}_trace.txt"
-    $e = @{ PS3_FTRACE = "L2:8:$tr"; PERF = '1' }; foreach ($v in $Configs[$k].Keys) { $e[$v] = $Configs[$k][$v] }
-    & D:\PainRecomp\work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000 -Env $e | Out-Null
+    $e = @{ PS3_FTRACE = "L2:8:$tr"; PERF = '1' }; $x = 'D:\PainRecomp\port\build760\PainRecomp.exe'   # EXE=<path> in a config: another build
+    foreach ($v in $Configs[$k].Keys) { if ($v -eq 'EXE') { $x = $Configs[$k][$v] } else { $e[$v] = $Configs[$k][$v] } }
+    & D:\PainRecomp\work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000 -Env $e -Exe $x | Out-Null
     Start-Sleep 14; Get-Process PainRecomp -ErrorAction SilentlyContinue | Stop-Process -Force
     if (-not (Test-Path $tr)) { "${k}#${r}: no trace"; continue }
     $f = & D:\PainRecomp\tools\python\python.exe D:\PainRecomp\work\ft_frames.py $tr | Select-Object -Last 1

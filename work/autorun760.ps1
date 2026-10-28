@@ -2,7 +2,7 @@
 # level through the game's dev autorun (game\update760_install\autorun.txt, read through PS3_BDVD_WRITES), wait
 # for the level script, screenshot the START view (work\auto760_<Name>\shot.png) and, with -Cap, RSX-capture it.
 param([string]$Theme = 'Axe', [string]$Challenge = 'FreePlay', [string]$Name = 'last', [hashtable]$Env = @{},
-      [switch]$Cap, [switch]$Keep, [int]$Settle = 25, [int[]]$Press = @())
+      [switch]$Cap, [switch]$Keep, [int]$Settle = 25, [int[]]$Press = @(), [string]$Exe = 'D:\PainRecomp\port\build760\PainRecomp.exe')
 # -Press: pad masks sent (4 s apart) once the level script runs, before the screenshot (0x4000 = X)
 $work = 'D:\PainRecomp\work'; $out = "$work\auto760_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$out\cap" | Out-Null
@@ -14,7 +14,7 @@ $vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/wo
 if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CAP_DIR = "$out\cap" }
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-$p = Start-Process -FilePath 'D:\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+$p = Start-Process -FilePath $Exe -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
      -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"
 try {
