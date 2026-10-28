@@ -1521,3 +1521,14 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   either at the ring (miss: converted as now, then copied into the cache at replay) or at a cache offset (hit),
   resolved at replay after rsx_fetch_sync; LRU/ring eviction by last-used frame. Watch: mv_pass reads the draw's
   vertex range from vp_vb (history copies, velocity draws) -- it must follow the record's vertex source.
+- Within a frame first (cheaper, no GPU side): VF_CACHESTAT also counts repeats by an address key (source
+  pointers, strides, formats, constant registers, slot count, length): ~970 fetches / ~260k vertices a frame (25 %)
+  are a second fetch of the same arrays and range in the same sync epoch -- another pass over the same mesh.
+  rsx_fetch_vertices_async(..., may_reuse) now returns the earlier destination for those (s_vf_seen, cleared by
+  every rsx_fetch_sync: the guest can only rewrite a source after the walker publishes progress, and every such
+  point syncs); the backend (vp_fetch) points the draw record at that offset and does not advance the ring. Not
+  for a non-indexed batch continuing a split primitive stream (must stay contiguous for the merge).
+  RSX_VF_DEDUP=0 off, =2 check mode (converts anyway, memcmp at the next sync): Downtown and Axe with throws,
+  ~300k repeats / ~100M vertices compared, 0 differ; FI dumps look right. RSX_VF_TIME=1 (pool cycles via
+  QueryThreadCycleTime): converted 31M -> 23M vertices/s, pool 1.66 -> 1.40 and 1.97 -> 1.57 Gcycles/s
+  (-16..-20 %; ~55-68 cycles a vertex, varies with machine load).
