@@ -297,3 +297,13 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   lourdes (vérification de handles 12,8 %, cohérence SPU ~5 %), attente Havok ~7 ms ; verrou global `spu_lockline_lock`
   (94 utilisations) ; mode lent bimodal à comprendre (placement des threads).
 - Ouverts : piliers verts dans Downtown (07.60), retirer la 03.43 (souhait de l'utilisateur).
+
+## Session du 28 oct. (nuit) — objectif atteint : 30 FPS stables dans les vues lourdes
+- Cause : CPU saturé (8 cœurs, ~12 threads chauds). Levier : **1 seul worker de vertex** (`RSX_VF_THREADS=1` par
+  défaut pour PAIN) + les 2 voies MainSpurs de la veille. Frames ratées (> 34 ms) sur ~238 en 8 s : Downtown 4–6
+  (était ~110 le 27), Hurt Falls 0–3, Amusement Park 1. Les frames restantes font 34–38 ms (gigue), plus aucune à 50.
+- 60 FPS interpolé : arrivées de frames réelles régulières (286–300/300 dans 30–37 ms en vol), file de présentation
+  pleine en régime (marge ~50 ms), `PAIN_FI_SLACK` réinstalle la marge après un chargement. À confirmer à l'œil par
+  l'utilisateur.
+- Outils : `work\ab760.ps1` (A/B entrelacé), `PAIN_FI_LOG` + `work\fi_queue_sim.py` (modèle de la file).
+- Suite possible : les autres chantiers (piliers verts, retrait de la 03.43, Steam Deck : moins de threads).
