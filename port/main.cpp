@@ -114,6 +114,7 @@ void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 void     cellGcm_fifo_kick_wait(unsigned ms);  /* idle wait, cut short by a fence poll */
 unsigned cellGcm_flip_request_count(void);
 unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame */
+extern "C" void* rsx_window_handle(void);  /* rsx_d3d12_backend.c: the game window */
 extern "C" void gcm_stuck_report(void);     /* cellGcmSys.c: FIFO state + walker history */
 extern "C" void pain_prof_trigger(double secs, const char* path);   /* pain_prof.cpp */
 }
@@ -226,7 +227,8 @@ static DWORD WINAPI vblank_clock(LPVOID)
           fprintf(stderr, "[vblank] display %.3f Hz -> guest beat %.3f Hz\n", disp, hz);
       } }
     { const char* e = getenv("VBLANK_HZ"); if (e && atof(e) > 1.0) hz = atof(e); }
-    const double period = (double)f.QuadPart / hz;
+    double period = (double)f.QuadPart / hz;
+    unsigned beats = 0;
     double next = (double)c.QuadPart + period;
     for (;;) {
         QueryPerformanceCounter(&c);
@@ -252,6 +254,26 @@ static DWORD WINAPI vblank_clock(LPVOID)
           if (dl < 0) { const char* e = getenv("VBLANK_DELIVER"); dl = (e && *e == '0') ? 0 : 1; }
           if (dl) ppu_gcm_pump(); }
         next += period;
+        /* Follow the monitor the window is on. With mixed refresh rates (a 120 Hz main screen, a 59 Hz second
+         * one) the DWM rate above is the main screen's, but vsynced presents wait for the window's own monitor:
+         * a beat faster than that monitor filled the present queue and throttled the game (~100 frames over
+         * 34 ms in 8 s). Checked every ~2 s, so a window dragged across is followed too; only a different class
+         * of rate (> 0.5 Hz apart) replaces the DWM value, which is the more exact one. */
+        if (++beats % 120 == 0 && !getenv("VBLANK_HZ")) {
+            HWND w = (HWND)rsx_window_handle();
+            MONITORINFOEXA mi; mi.cbSize = sizeof mi; DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+            if (w && GetMonitorInfoA(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), (MONITORINFO*)&mi)
+                && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) {
+                double disp = dm.dmDisplayFrequency;
+                if (dm.dmDisplayFrequency % 60 == 59) disp = (disp + 1.0) * 1000.0 / 1001.0;   /* 59 = 59.94 */
+                const double n = floor(disp / 60.0 + 0.5), want = n >= 1.0 ? disp / n : hz;
+                if (want > 50.0 && want < 65.0 && fabs(want - hz) > 0.5) {
+                    fprintf(stderr, "[vblank] window on %s (%u Hz): guest beat %.3f -> %.3f Hz\n", mi.szDevice,
+                            (unsigned)dm.dmDisplayFrequency, hz, want);
+                    hz = want; period = (double)f.QuadPart / hz;
+                }
+            }
+        }
         QueryPerformanceCounter(&c);
         if ((double)c.QuadPart - next > 8 * period) next = (double)c.QuadPart + period;   /* resync */
     }
@@ -680,6 +702,15 @@ int main(int argc, char** argv)
     ppu_sysprx_register();   /* boot-critical CRT */
     pain_prx_register_hle(); /* PAIN: sys_prx_* over the lifted level scripts */
     pain_prof_start();       /* PAIN_PROF=<start>:<secs>:<path> */
+    /* PAIN_PRIORITY=above|high: the process priority class. With ~12 hot threads on 8 cores the game needs every
+     * slice it can get; without the focus (a test window, another app in front) the foreground app's threads
+     * win and the heavy view drops into the "slow mode" (main thread ~33 % slower, 15-87 missed frames). */
+    { const char* e = getenv("PAIN_PRIORITY");
+      if (e && *e) {
+          const DWORD c = !_stricmp(e, "high") ? HIGH_PRIORITY_CLASS : !_stricmp(e, "above") ? ABOVE_NORMAL_PRIORITY_CLASS
+                        : NORMAL_PRIORITY_CLASS;
+          fprintf(stderr, "[place] priority class %s: %s\n", e, SetPriorityClass(GetCurrentProcess(), c) ? "ok" : "FAILED");
+      } }
     ppu_fs_register();       /* cellFs over the game directory */
     lv2_init_syscalls();     /* the lv2 syscall table */
 

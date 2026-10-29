@@ -12,7 +12,7 @@ $ar = 'D:\PainRecomp\game\update760_install\autorun.txt'
 $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
 # test windows open on the other monitor without taking the focus (the user may be playing on the main one)
 $vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1';
-           PAIN_WINDOW_MONITOR = 'other'; PAIN_WINDOW_NOACTIVATE = '1' }
+           PAIN_WINDOW_MONITOR = 'other'; PAIN_WINDOW_NOACTIVATE = '1'; REPAIN_SET_vsync = '0' }
 if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CAP_DIR = "$out\cap" }
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
