@@ -267,6 +267,37 @@ static DWORD WINAPI vblank_clock(LPVOID)
  * 1-3 SecondSpurs lanes (job 203), 4 RSX frame clock, 5 D3D replay, 6-8
  * MainSpurs lanes, 9 ThirdSpurs. Logical CPUs 2k/2k+1 are taken to be SMT
  * siblings (Windows numbers them that way). */
+/* PAIN_MAIN_CORE=2: the last physical core (highest CoreIndex) for the calling thread alone. The process default
+ * CPU set (every thread without a set of its own, the ones created later included) is all the other CPUs. */
+static void pain_reserve_main_core(DWORD cores)
+{
+    (void)cores;
+    ULONG len = 0;
+    GetSystemCpuSetInformation(NULL, 0, &len, GetCurrentProcess(), 0);
+    if (!len) return;
+    char* buf = (char*)malloc(len);
+    if (!buf) return;
+    if (!GetSystemCpuSetInformation((PSYSTEM_CPU_SET_INFORMATION)buf, len, &len, GetCurrentProcess(), 0)) { free(buf); return; }
+    int last = -1;
+    for (ULONG o = 0; o < len; o += ((PSYSTEM_CPU_SET_INFORMATION)(buf + o))->Size) {
+        const PSYSTEM_CPU_SET_INFORMATION s = (PSYSTEM_CPU_SET_INFORMATION)(buf + o);
+        if (s->Type == CpuSetInformation && s->CpuSet.Group == 0 && (int)s->CpuSet.CoreIndex > last) last = s->CpuSet.CoreIndex;
+    }
+    ULONG mine[8], rest[256]; ULONG nm = 0, nr = 0;
+    for (ULONG o = 0; o < len; o += ((PSYSTEM_CPU_SET_INFORMATION)(buf + o))->Size) {
+        const PSYSTEM_CPU_SET_INFORMATION s = (PSYSTEM_CPU_SET_INFORMATION)(buf + o);
+        if (s->Type != CpuSetInformation) continue;
+        if (s->CpuSet.Group == 0 && (int)s->CpuSet.CoreIndex == last) { if (nm < 8) mine[nm++] = s->CpuSet.Id; }
+        else if (nr < 256) rest[nr++] = s->CpuSet.Id;
+    }
+    free(buf);
+    if (!nm || !nr) return;
+    const BOOL a = SetProcessDefaultCpuSets(GetCurrentProcess(), rest, nr);
+    const BOOL b = SetThreadSelectedCpuSets(GetCurrentThread(), mine, nm);
+    fprintf(stderr, "[place] main PPU thread alone on core %d (%lu CPU sets; the rest of the process on %lu): %s\n",
+            last, nm, nr, a && b ? "ok" : "FAILED");
+}
+
 extern "C" void pain_thread_place(int slot)
 {
     static int on = -1;
@@ -294,8 +325,16 @@ extern "C" void pain_thread_place(int slot)
      * frame (27 Oct): an SMT sibling or a shared core, with ~12 hot threads on
      * 8 cores and only soft hints. */
     { static int mc = -1;
-      if (mc < 0) { const char* e = getenv("PAIN_MAIN_CORE"); mc = e && *e == '1'; }
-      if (mc && step == 2 && n <= 64) {
+      if (mc < 0) { const char* e = getenv("PAIN_MAIN_CORE"); mc = e && *e ? atoi(e) : 0; }
+      /* PAIN_MAIN_CORE=2: the same core reserved through CPU Sets, which also covers the threads
+       * nobody places (vertex-fetch worker, audio, the runtime's own): the process default set is
+       * every CPU but the last core's two, the main thread's own set is exactly those two. */
+      if (mc == 2 && step == 2) {
+          static int done = 0;
+          if (slot == 0 && !done) { done = 1; pain_reserve_main_core(cores); }
+          return;
+      }
+      if (mc == 1 && step == 2 && n <= 64) {
           const DWORD_PTR all = (n == 64) ? ~(DWORD_PTR)0 : (((DWORD_PTR)1 << n) - 1);
           const DWORD_PTR core = (DWORD_PTR)3 << (2 * (cores - 1));
           if (slot == 0) SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << (2 * (cores - 1)));

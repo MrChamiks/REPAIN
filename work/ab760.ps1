@@ -6,7 +6,7 @@ foreach ($r in 1..$Rounds) { foreach ($k in ($Configs.Keys | Sort-Object)) {
     $e = @{ PS3_FTRACE = "L2:8:$tr"; PERF = '1' }; $x = 'D:\PainRecomp\port\build760\PainRecomp.exe'   # EXE=<path> in a config: another build
     foreach ($v in $Configs[$k].Keys) { if ($v -eq 'EXE') { $x = $Configs[$k][$v] } else { $e[$v] = $Configs[$k][$v] } }
     & D:\PainRecomp\work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000 -Env $e -Exe $x | Out-Null
-    Start-Sleep 14; Get-Process PainRecomp -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 14; Stop-Process -Id (Get-Content D:\PainRecomp\work\live.pid) -Force -ErrorAction SilentlyContinue   # its own instance only
     if (-not (Test-Path $tr)) { "${k}#${r}: no trace"; continue }
     $f = & D:\PainRecomp\tools\python\python.exe D:\PainRecomp\work\ft_frames.py $tr | Select-Object -Last 1
     $h = & D:\PainRecomp\tools\python\python.exe D:\PainRecomp\work\ft_heavy_sites.py $tr
