@@ -116,6 +116,7 @@ unsigned cellGcm_flip_request_count(void);
 unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame */
 extern "C" void* rsx_window_handle(void);  /* rsx_d3d12_backend.c: the game window */
 extern "C" void gcm_stuck_report(void);     /* cellGcmSys.c: FIFO state + walker history */
+extern "C" void rsx_d3d12_stall_report(void);   /* rsx_d3d12_backend.c: pending draws, vertex ring, flips */
 extern "C" void pain_prof_trigger(double secs, const char* path);   /* pain_prof.cpp */
 }
 
@@ -424,6 +425,7 @@ static DWORD WINAPI boot_watchdog(LPVOID)
             fprintf(stderr, "[watchdog] renderer stuck at <= %u draw/frame for %u s (t=%d s, most draws seen %u)%s\n",
                     ceil_d, secs, t, most, boot ? ": boot on the network-init renderer, exit 75 for a restart" : ": report only");
             gcm_stuck_report();
+            rsx_d3d12_stall_report();
             if (reports < 3) {
                 char path[64]; snprintf(path, sizeof path, "stall_prof_%u.txt", ++reports);
                 pain_prof_trigger(6.0, path);

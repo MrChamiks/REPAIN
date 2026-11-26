@@ -27,7 +27,7 @@ for l in open(csv):
     t, v = l.strip().split(',', 1); v = v.replace(',', '.')
     cpu[t] = float(v)
 for t, pct in sorted(cpu.items(), key=lambda kv: -kv[1]):
-    if pct < 3: continue
+    if pct < float(__import__("os").environ.get("CPU_MIN", "3")): continue
     T = tot[t] or 1
     r = ', '.join(f'{s} {100*n/T:.0f}%' for s, n in run[t].most_common(4))
     w = ', '.join(f'{s} {100*n/T:.0f}%' for s, n in wt[t].most_common(3))
