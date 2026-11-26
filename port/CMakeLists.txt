@@ -31,12 +31,13 @@ endif()
 #         -DRECOMP_DIR=/path/to/my_game/recompiled
 #
 if(NOT DEFINED PS3RECOMP_DIR)
-    # Default: this project is still sitting inside ps3recomp/templates/project/
-    get_filename_component(PS3RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../" ABSOLUTE)
+    # Default: the ps3recomp checkout beside port/ (README: upstream + patches/ps3recomp-pain.patch)
+    get_filename_component(PS3RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ps3recomp" ABSOLUTE)
 endif()
 get_filename_component(PS3RECOMP_DIR "${PS3RECOMP_DIR}" ABSOLUTE)
 
-set(RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/recompiled" CACHE PATH
+# PAIN: the lifted 07.60 EBOOT (the only version built since 26 Nov 2026; the 03.43 disc build is gone).
+set(RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../work/recompiled760" CACHE PATH
     "Directory holding the lifter's output: ppu_recomp.h and the lifted sources")
 get_filename_component(RECOMP_DIR "${RECOMP_DIR}" ABSOLUTE)
 
@@ -147,26 +148,21 @@ set(PS3RECOMP_SCAFFOLD
 # match, which is worse than shipping none. Both the table and the job-module
 # registry self-register from constructors and are therefore optional -- a tree
 # that has not lifted its SPU images yet configures and links without them.
-# PAIN_GAME_VERSION: which EBOOT this build runs. 0343 = the disc (work/recompiled, port/prx,
-# port/spu_jobs2); 0760 = the last title update (RECOMP_DIR=work/recompiled760,
-# PORT_SPU_INPUTS=game/EBOOT_0760.ELF, port/prx760, port/spu_jobs760, PAIN_0760 for the
-# address-bound glue in pain_coro.cpp / pain_prx.cpp). Configure it in its own build dir (port/build760).
-set(PAIN_GAME_VERSION "0343" CACHE STRING "PAIN EBOOT version: 0343 (disc) or 0760 (title update)")
-if(PAIN_GAME_VERSION STREQUAL "0760")
-    set(PAIN_JOBMOD_DIR "spu_jobs760")
-    set(PAIN_PRX_DIR "prx760")
-    add_compile_definitions(PAIN_0760=1)
-else()
-    set(PAIN_JOBMOD_DIR "spu_jobs2")
-    set(PAIN_PRX_DIR "prx")
-endif()
-message(STATUS "PAIN EBOOT:      ${PAIN_GAME_VERSION}")
+# PAIN: the 07.60 title update's EBOOT is the only one built (the 03.43 disc build was removed on
+# 26 Nov 2026; it is in the git history before that). Its pieces: RECOMP_DIR=work/recompiled760,
+# PORT_SPU_INPUTS=game/EBOOT_0760.ELF, port/prx760, port/spu_jobs760; PAIN_0760 still marks the
+# address-bound glue in main.cpp / pain_coro.cpp / pain_prx.cpp.
+set(PAIN_JOBMOD_DIR "spu_jobs760")
+set(PAIN_PRX_DIR "prx760")
+add_compile_definitions(PAIN_0760=1)
+message(STATUS "PAIN EBOOT:      0760")
 
 set(SPU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/spu" CACHE PATH
     "Directory holding the lifted SPU images (<SPU_DIR>/<image>/spu_recomp.c)")
 option(PORT_ENABLE_SPU "Compile and register the title's lifted SPU images" ON)
 
-set(PORT_SPU_INPUTS "" CACHE STRING
+get_filename_component(PAIN_EBOOT_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/../game/EBOOT_0760.ELF" ABSOLUTE)
+set(PORT_SPU_INPUTS "${PAIN_EBOOT_DEFAULT}" CACHE STRING
     "Input files to scan for all embedded SPU ELF programs (semicolon-separated decrypted ELF/PRX/data paths)")
 set(SPU_SOURCES "")
 if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
@@ -273,8 +269,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${PS3RECOMP_DIR}/runtime/syscalls"
     "${PS3RECOMP_DIR}/runtime/platform"        # win32_compat.h and friends
     "${PS3RECOMP_DIR}/libs/video"
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/prx"          # pain_prx_registry.h, shared by port/prx760
+    "${CMAKE_CURRENT_SOURCE_DIR}"              # pain_prx_registry.h (port/prx760/prx_registry.c)
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

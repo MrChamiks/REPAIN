@@ -1710,3 +1710,18 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   07.60 only partly: work\recompiled760 (149 MB) and port\prx760 (505 MB) are git-ignored (regenerated, or taken from
   the release zips). Dropping 03.43 first needs a decision on how 07.60's generated sources are kept.
 
+## 03.43 removed, 07.60 fully versioned (26 Nov)
+- User request. 07.60's generated sources are now in git: work/recompiled760 (the lifted EBOOT as built, after the
+  stackfast / fpfast / natives / vecfast passes), port/prx760 (159 lifted level-script modules, ~505 MB of C++) and
+  game/prx760_lifted (their images, read at run time). Largest file ~6 MB.
+- Removed (in the history before this date): PlayPain.cmd, game/EBOOT.ELF and its copy game/disc/PS3_GAME/USRDIR/
+  EBOOT.elf (the decrypted 03.43 EBOOT; the disc's EBOOT.BIN stays), game/prx, game/prx_lifted, game/to_decrypt,
+  game/sprx_map.csv, work/recompiled, work/jobs_orig, port/prx, port/spu_jobs, port/spu_jobs2, work/bench.ps1 and
+  the scripts built on it (bench_heavy, bisect_fp, fi_eval, fpprobe, run_tutorial, shot_at_level). Local only:
+  port/build, port/build_nolto, port/build760_D, work/recompiled_orig, work/recompiled_rc deleted.
+- port/CMakeLists.txt builds 07.60 only, with defaults that need no -D: PS3RECOMP_DIR=../ps3recomp,
+  RECOMP_DIR=../work/recompiled760, PORT_SPU_INPUTS=../game/EBOOT_0760.ELF (a fresh configure finds the same 381
+  objects as build760). PAIN_0760 is still defined (main.cpp keeps its block); the 03.43 branches of pain_coro.cpp /
+  pain_prx.cpp are gone. pain_prx_registry.h (shared by both) moved from port/prx to port/. menu_shot.ps1 and
+  boot_stress.ps1 run 07.60 only. The include-path change rebuilds everything (~9.5 min).
+

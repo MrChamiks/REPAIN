@@ -1,6 +1,6 @@
 """j203_hooks.py <in spu_recomp.c> <out spu_recomp.c> <loop suffix,...> [kernel suffix,...]
 Insert `j203_ff_<suffix>(ctx);` at the top of each named lifted function of job 203
-(before its loop label), plus the prototypes. See port/spu_jobs2/j203_native.c."""
+(before its loop label), plus the prototypes. See port/spu_jobs760/j203_native.c (03.43: port/spu_jobs2, removed)."""
 import re, sys
 src, dst, names = sys.argv[1], sys.argv[2], sys.argv[3].split(',')
 kern = sys.argv[4].split(',') if len(sys.argv) > 4 else []

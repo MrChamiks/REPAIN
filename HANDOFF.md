@@ -37,12 +37,21 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
 
 ## 3. Construire, lancer, mesurer
+> **Depuis le 26 nov., seule la 07.60 existe** (build 03.43, `PlayPain.cmd`, `bench.ps1` et ses dérivés supprimés ;
+> ils restent dans l'historique git). Les paragraphes « Bench », « Image » et « Validation » ci-dessous décrivent
+> les outils 03.43 de l'époque : pour la 07.60, utiliser `autorun760.ps1`, `ab760.ps1`, `cpuab760.ps1`,
+> `cpuprof760.ps1`, `fieval760.ps1`, `menu_shot.ps1` et `boot_stress.ps1`.
 - **Build :**
-  - `cmake --build port/build -j 8` avec `tools\cmake\bin`, `tools\ninja` et `tools\llvm\bin` dans le PATH.
-  - Code PPU complet : ~5 min. Code SPU seul : ~40 s.
+  - `cmake --build port/build760 -j 8` avec `tools\cmake\bin`, `tools\ninja` et `tools\llvm\bin` dans le PATH.
+  - Les valeurs par défaut de `port\CMakeLists.txt` suffisent (07.60, `work\recompiled760`, `game\EBOOT_0760.ELF`,
+    `..\ps3recomp`) : `cmake -S port -B port/build760 -G Ninja -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_TOOLCHAIN_FILE=<racine>/port/toolchain-portable.cmake`.
+  - Build complet ~10–12 min (ThinLTO) ; relink sans changement PPU ~10 s.
   - Sous Git-Bash, pour appeler clang-cl à la main : `MSYS_NO_PATHCONV=1` (sinon `/winsysroot...` est réécrit).
-- **Lancer :** `PlayPain.cmd`, ou directement `port\build\PainRecomp.exe` avec les données du disque dans `game\`.
-- **Bench (`work\bench.ps1`) :**
+  - **Smart App Control** peut bloquer un exe fraîchement lié (Code Integrity 3033/3118) : c'est à l'utilisateur
+    de l'autoriser, ne pas toucher à ce réglage soi-même.
+- **Lancer :** `PlayPain760.cmd` (données de mise à jour dans `game\update760`, voir README).
+- **Bench 03.43 (historique, `work\bench.ps1` supprimé) :**
   - `bench.ps1 -Seconds 4 -Cap -Name x` : boot, niveau tutoriel, mesure, puis capture dans `work\bench_x\`.
   - Options : `-Prof` (échantillonnage), `-Env @{VAR='v'}`, `-Menu` (passe par le titre et le menu).
   - **Phase lourde** = les premières lignes `[PERF]` après « level on screen » (~15–20 M sommets / 20 frames).
@@ -366,8 +375,8 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   -DCMAKE_TOOLCHAIN_FILE=E:/GAMES/PainRecomp/port/toolchain-portable.cmake -DPS3RECOMP_DIR=E:/GAMES/PainRecomp/ps3recomp
   -DRECOMP_DIR=E:/GAMES/PainRecomp/work/recompiled760 -DPORT_SPU_INPUTS=E:/GAMES/PainRecomp/game/EBOOT_0760.ELF
   -DPAIN_GAME_VERSION=0760 -DPAIN_PPU_LTO=ON -DPAIN_AVX2=ON -DPORT_ENABLE_SPU=ON -DSPU_DIR=E:/GAMES/PainRecomp/port/spu`.
-  L'ancien dossier lié à D: est gardé sous `port\build760_D` (à supprimer une fois validé). `port\build` (03.43)
-  et `port\build_nolto` pointent encore vers D: : à reconfigurer de la même façon s'ils resservent.
+  (Ces -D sont devenus les valeurs par défaut, voir §3.) Les anciens dossiers de build (`build760_D`, `build`,
+  `build_nolto`) ont été supprimés.
 - Vérifié : `autorun760.ps1 -Theme Downtown` charge le niveau, vue lourde 29–30 FPS (~21 M sommets), cache de
   shaders chaud (0 MISS).
 - Même session (détails : NOTES « Moved to E:\GAMES\PainRecomp; CPU, slow mode and shadows revisited ») :
@@ -377,4 +386,10 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   - « mode lent » (21–23 FPS sur tout un run) : 0 sur 8 runs machine au repos (`work\slowhunt760.ps1`), vu
     seulement machine occupée → contention externe probable ;
   - ombres : aucun scintillement sur 12 images de vue fixe (`work\bmpflicker.py`), masque propre sauf un panneau ;
-  - retrait de la 03.43 en attente d'une décision de l'utilisateur (la 07.60 n'est pas entièrement dans git).
+  - **la 07.60 est entièrement versionnée** (`work\recompiled760`, `port\prx760`, `game\prx760_lifted` ajoutés à
+    git) et **la 03.43 est retirée** (demande de l'utilisateur) : `PlayPain.cmd`, `game\EBOOT.ELF` (+ sa copie
+    `EBOOT.elf` du disque), `game\prx`, `game\prx_lifted`, `game\to_decrypt`, `game\sprx_map.csv`,
+    `work\recompiled`, `work\jobs_orig`, `port\prx`, `port\spu_jobs`, `port\spu_jobs2`, `bench.ps1` et les scripts
+    qui l'appelaient ; `recompiled_orig` / `recompiled_rc` effacés. `port\CMakeLists.txt` ne construit plus que la
+    07.60 (valeurs par défaut) ; l'en-tête partagé `pain_prx_registry.h` est passé de `port\prx` à `port\`.
+    Le build passe ; le test de lancement est en attente : Smart App Control bloque le nouvel exe.

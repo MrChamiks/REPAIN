@@ -7,7 +7,6 @@
 !/README.md
 !/HANDOFF.md
 !/NOTES.md
-!/PlayPain.cmd
 !/PlayPain760.cmd
 !/patches/
 !/port/
@@ -27,10 +26,8 @@
 !/work/*.dis
 !/work/*.c
 !/work/autorun_tutorial.txt
-!/work/jobs_orig/
 !/work/jobs_orig760/
 !/work/tests/
-!/work/recompiled/
 !/work/recompiled760/
 !/work/mods/
 # the user's DLC licences: .rap exported from their PS3, the RIF keys made from them, the small DLC .pkg

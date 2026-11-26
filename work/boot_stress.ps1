@@ -1,10 +1,10 @@
-# boot_stress.ps1 [-Ver 0760|0343] [-Runs n] [-Secs s] -- boot the game n times, pressing START every 3 s, and
+# boot_stress.ps1 [-Runs n] [-Secs s] -- boot the game n times, pressing START every 3 s, and
 # report each run's window title after s seconds (draws per frame tell whether the front end came up).
 # Logs in work\stress_<i>\. Catches the intermittent "renderer never starts" boot (1 draw/frame forever).
 param([string]$Ver = '0760', [int]$Runs = 6, [int]$Secs = 50, [hashtable]$Env = @{})
 $work = 'E:\GAMES\PainRecomp\work'
-if ($Ver -eq '0760') { $exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe'; $eboot = 'E:\GAMES\PainRecomp\game\EBOOT_0760.ELF' }
-else { $exe = 'E:\GAMES\PainRecomp\port\build\PainRecomp.exe'; $eboot = 'E:\GAMES\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf' }
+# 07.60 only (the 03.43 build was removed on 26 Nov 2026)
+$exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe'; $eboot = 'E:\GAMES\PainRecomp\game\EBOOT_0760.ELF'
 foreach ($i in 1..$Runs) {
     $out = "$work\stress_$i"; Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $out | Out-Null

@@ -18,7 +18,7 @@
  */
 #include "ppu_recomp.h"
 #include "ps3emu/nid.h"
-#include "prx/pain_prx_registry.h"
+#include "pain_prx_registry.h"
 
 #include <ctype.h>
 #include <stdint.h>
@@ -147,11 +147,7 @@ static int load_module(int idx)
     const char* dir = getenv("PAIN_PRX_DIR");
     char path[1024];
     if (dir && *dir) snprintf(path, sizeof path, "%s/%s.bin", dir, d->key);
-#ifdef PAIN_0760
     else             snprintf(path, sizeof path, "%s/../prx760_lifted/%s.bin", ppu_vfs_root, d->key);
-#else
-    else             snprintf(path, sizeof path, "%s/../prx_lifted/%s.bin", ppu_vfs_root, d->key);
-#endif
 
     uint32_t size = 0;
     uint8_t* image = prx_image_load_file(path, &size);
@@ -344,12 +340,10 @@ extern "C" void pain_prx_register_hle(void)
 {
     if (!getenv("PAIN_NO_UNLOCK")) g_savedata_file_hook = pain_save_hook;
     g_rsx_tex_replace = pain_tex_replace;
-#ifdef PAIN_0760
     /* The game's klicensee (work/find_klic.py, in the EBOOT at file offset 0x75000c): 07.60 opens its
      * free (license 3) EDATs before its first sceNpDrmIsAvailable call, so hand it to the EDAT reader now. */
     static const uint8_t klic[16] = {0xC0,0xA3,0xB3,0x64,0x1C,0x2A,0xD1,0xEF,0x23,0x15,0x3A,0x48,0xA3,0xE1,0x2F,0xE7};
     edat_add_klicensee(klic);
-#endif
     if (getenv("PAIN_DUMP")) CreateThread(NULL, 0, pain_dump_thread, NULL, 0, NULL);
     if (getenv("PAIN_PEEK")) CreateThread(NULL, 0, pain_peek_thread, NULL, 0, NULL);
     ps3_hle_register_ctx(ps3_compute_nid("sys_prx_load_module"), "sys_prx_load_module",

@@ -42,16 +42,19 @@ sync, FPS counter, game language (English, Français, Deutsch, Español, Italian
 ## Repository
 
 This private repository holds the port's sources and scripts, the game's disc files (`game/`, large files in Git
-LFS), the lifted PPU code (`work/recompiled/`), the DLC licences (`game/update760/USRDIR/edats`, `work/dlc`) and
-the mods (`work/mods/`). The playable build itself is in the releases (`work/make_release.py` packs it).
+LFS), the 07.60 EBOOT (`game/EBOOT_0760.ELF`) and its lifted code: the EBOOT (`work/recompiled760/`), the 159
+level-script modules (`port/prx760/`, their images in `game/prx760_lifted/`) and the SPU jobs (`port/spu_jobs760/`),
+the DLC licences (`game/update760/USRDIR/edats`, `work/dlc`) and the mods (`work/mods/`). The playable build itself
+is in the releases (`work/make_release.py` packs it).
 
 Not in the repository:
 - `tools/` -- the portable toolchain (cmake, ninja, llvm, python, MSVC SDK);
 - `ps3recomp/` -- upstream https://github.com/sp00nznet/ps3recomp at commit
   `a6d76c895f77eb30b90a806c830544e61821b77f`, with `patches/ps3recomp-pain.patch` applied
   (`git apply ../patches/ps3recomp-pain.patch` from inside the checkout);
-- the 07.60 update data and the lifted level scripts (regenerated, see `NOTES.md`, sections "07.60 ...";
-  also in the release assets).
+- the 07.60 update data, `game/update760` and `game/update760_install` (rebuilt from Sony's update packages by
+  `work/update_merge.py`, see `NOTES.md`, sections "07.60 ..."; also in the release assets).
 
 To build from source, start with `HANDOFF.md` (state, build, measurement), then `NOTES.md` (the full log).
-The original 03.43 disc build still exists (`PlayPain.cmd`, `port\build\`), but 07.60 is the one to play.
+Only the 07.60 title update is built: the original 03.43 disc build was removed on 26 Nov 2026 (it is in the git
+history before that date).
