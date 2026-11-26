@@ -392,4 +392,8 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
     `work\recompiled`, `work\jobs_orig`, `port\prx`, `port\spu_jobs`, `port\spu_jobs2`, `bench.ps1` et les scripts
     qui l'appelaient ; `recompiled_orig` / `recompiled_rc` effacés. `port\CMakeLists.txt` ne construit plus que la
     07.60 (valeurs par défaut) ; l'en-tête partagé `pain_prx_registry.h` est passé de `port\prx` à `port\`.
-    Le build passe ; le test de lancement est en attente : Smart App Control bloque le nouvel exe.
+    Build et jeu vérifiés (Downtown et Hurt Falls chargent, 30 FPS) après désactivation de Smart App Control par
+    l'utilisateur (il bloquait chaque exe fraîchement lié).
+  - Correction : le « mode lent » est revenu avec seulement Firefox actif → c'est un état dans lequel ~1 run sur 7
+    tombe, pas seulement de la contention externe. À attraper avec `slowhunt760.ps1`. Un blocage du rendu au boot
+    (déjà connu, relancé par le watchdog) a aussi été vu : `work\auto760_rmdt_1\run.err`.

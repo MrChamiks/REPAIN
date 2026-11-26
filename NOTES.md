@@ -1725,3 +1725,14 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   pain_prx.cpp are gone. pain_prx_registry.h (shared by both) moved from port/prx to port/. menu_shot.ps1 and
   boot_stress.ps1 run 07.60 only. The include-path change rebuilds everything (~9.5 min).
 
+- Run check after the removal (Smart App Control turned off by the user: it blocked every freshly linked exe, state
+  VerifiedAndReputablePolicyState=1, no per-file exception): Downtown and Axe (Hurt Falls) FreePlay load and run;
+  Axe 30 FPS at ~35M verts / 20 frames, Downtown 30 FPS in 2 of 4 runs. The two others:
+  * one in the SLOW MODE again (18.6-22 FPS for the whole run, guest ~0.72 s / 20 frames vs ~0.42) with only
+    Firefox busy (~0.6 core): the slow mode is NOT only external contention, as the morning runs suggested -- it
+    is a state some runs fall into (3 of ~22 runs today). Open: catch one with cpuprof760 / slowhunt760.
+  * one with the known boot renderer stall (NOTES "Intermittent boot" / "MovieLot freeze"): PERF at ~39 FPS, 0
+    vertices, 20 texture calls a second from the first seconds of the boot, while the game logic went on into the
+    level (module_start, [coro] start). PlayPain760.cmd's watchdog restarts that case (exit 75). work\auto760_rmdt_1
+    holds its run.err (no stall_prof: the run was killed after 8 s).
+
