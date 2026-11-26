@@ -31,6 +31,7 @@
 !/work/jobs_orig760/
 !/work/tests/
 !/work/recompiled/
+!/work/recompiled760/
 !/work/mods/
 # the user's DLC licences: .rap exported from their PS3, the RIF keys made from them, the small DLC .pkg
 !/work/dlc/
@@ -53,6 +54,5 @@ __pycache__/
 /game/update760/USRDIR/*
 !/game/update760/USRDIR/edats/
 
-# 07.60 lifted level scripts: 505 MB of generated C++ + images, rebuilt by work/build_level_prx.py (NOTES)
-/port/prx760/
-/game/prx760_lifted/
+# 07.60's generated sources ARE versioned (26 Nov): the lifted EBOOT (work/recompiled760), the lifted level
+# scripts (port/prx760, ~505 MB of C++, rebuilt by work/build_level_prx.py) and their images (game/prx760_lifted).
