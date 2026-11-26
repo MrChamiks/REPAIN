@@ -6,11 +6,11 @@ param([string]$Name = 'fieval', [string]$Theme = 'Downtown', [hashtable]$Env = @
       [int[]]$Press = @(0x4000, 0x0000, 0x4000, 0x0000, 0x4000))
 $e = @{ PAIN_INTERP = '1'; PAIN_FI_EVAL = '1'; PERF = '1' }
 foreach ($k in $Env.Keys) { $e[$k] = $Env[$k] }
-& D:\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $Name -Settle 15 -Keep -Press $Press -Env $e | Out-Null
-$err = "D:\PainRecomp\work\auto760_$Name\run.err"
+& E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $Name -Settle 15 -Keep -Press $Press -Env $e | Out-Null
+$err = "E:\GAMES\PainRecomp\work\auto760_$Name\run.err"
 $skip = @(Select-String -Path $err -Pattern '\[FI-EVAL\]').Count   # before/while pressing
 Start-Sleep $Seconds
-$p = Get-Content D:\PainRecomp\work\live.pid; Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
+$p = Get-Content E:\GAMES\PainRecomp\work\live.pid; Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
 Start-Sleep 1
 $l = @(Select-String -Path $err -Pattern '\[FI-EVAL\]' | ForEach-Object Line | Select-Object -Skip $skip)
 $l | Select-Object -Last 4

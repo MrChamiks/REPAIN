@@ -290,7 +290,7 @@ index a2318a0..3e06030 100644
  s32 sceNpGetMyLanguages(SceNpMyLanguages* langs);
  
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 19a8516..e8277d3 100644
+index 19a8516..661af91 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -20,6 +20,7 @@
@@ -301,7 +301,11 @@ index 19a8516..e8277d3 100644
  
  /* Bridge the real (BE) taskset EA + selected taskId from CreateTask to the image-22
   * SPU dispatch (spu_workload.c), so spurs_pm_build_context can build the leaf's
-@@ -445,6 +446,7 @@ struct SpursPmSlot {
+@@ -442,9 +443,11 @@ struct SpursPmSlot {
+     const uint8_t* pm;
+     u64 data;
+     HANDLE thread;
++    CONDITION_VARIABLE wake;   /* this lane's own wake-up (see spurs_wake_one) */
  };
  static struct SpursInst {
      u32 ea, nspus;
@@ -309,7 +313,39 @@ index 19a8516..e8277d3 100644
      char prefix[16];
      int kernel_live, stopping, starting;
      SRWLOCK lock;
-@@ -462,6 +464,24 @@ static s32 spurs_scheduler_stop(struct SpursInst* si, u32 ea);
+@@ -457,11 +460,56 @@ static struct SpursInst {
+ static SRWLOCK s_inst_directory_lock = SRWLOCK_INIT;
+ static SRWLOCK s_workload_registry_lock = SRWLOCK_INIT;
+ 
++/* Wake-ups. si->wake is the coordinator's (spurs_kernel_thread); each lane
++ * sleeps on its own slot->wake, so handing a policy module to one lane no
++ * longer wakes every lane of the instance (5 on PAIN's MainSpurs) only for all
++ * but one to go back to sleep -- and a lane's return wakes only the
++ * coordinator. SPURS_WAKEALL=1: the old single shared condition variable. */
++static int spurs_wake_all_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char* e = getenv("SPURS_WAKEALL"); m = e && *e == '1'; }
++    return m;
++}
++static CONDITION_VARIABLE* spurs_lane_cv(struct SpursInst* si, struct SpursPmSlot* slot)
++{
++    return spurs_wake_all_mode() ? &si->wake : &slot->wake;
++}
++static void spurs_wake_one(struct SpursInst* si, struct SpursPmSlot* slot)
++{
++    if (spurs_wake_all_mode()) WakeAllConditionVariable(&si->wake);
++    else WakeConditionVariable(&slot->wake);
++}
++static void spurs_wake_everyone(struct SpursInst* si)
++{
++    WakeAllConditionVariable(&si->wake);
++    for (u32 sn = 0; sn < sizeof si->slots / sizeof si->slots[0]; sn++)
++        WakeAllConditionVariable(&si->slots[sn].wake);
++}
++
+ static s32 spurs_scheduler_start(struct SpursInst* si);
+ static s32 spurs_scheduler_stop(struct SpursInst* si, u32 ea);
  static void spurs_scheduler_retire(u32 ea);
  static void spurs_scheduler_forget(u32 wid);
  
@@ -334,7 +370,7 @@ index 19a8516..e8277d3 100644
  static struct SpursInst* spurs_inst_find(u32 ea)
  {
      for (int i = 0; i < MAX_SPURS_INST; i++)
-@@ -516,6 +536,7 @@ static s32 spurs_initialize_common(u32 spurs_ea, u32 nspus, const char* prefix)
+@@ -516,6 +564,7 @@ static s32 spurs_initialize_common(u32 spurs_ea, u32 nspus, const char* prefix)
      ReleaseSRWLockExclusive(&si->lock);
      ReleaseSRWLockExclusive(&s_inst_directory_lock);
      si->nspus = (nspus > 0 && nspus <= CELL_SPURS_MAX_SPU) ? nspus : 1;
@@ -342,7 +378,7 @@ index 19a8516..e8277d3 100644
      memset(si->prefix, 0, sizeof(si->prefix));
      if (prefix) memcpy(si->prefix, prefix, 15);
  
-@@ -524,6 +545,22 @@ static s32 spurs_initialize_common(u32 spurs_ea, u32 nspus, const char* prefix)
+@@ -524,6 +573,22 @@ static s32 spurs_initialize_common(u32 spurs_ea, u32 nspus, const char* prefix)
       * instances before adding workloads to any of them.) */
      memset(vm_base + spurs_ea, 0, SPURS_INST_SIZE);
      *(vm_base + spurs_ea + SPURS_NSPUS) = (u8)si->nspus;
@@ -365,7 +401,7 @@ index 19a8516..e8277d3 100644
      vm_write64(spurs_ea + SPURS_WKL_FLAG, 0xFFFFFFFFFFFFFFFFull); /* no receiver */
  
      s32 start_rc = spurs_scheduler_start(si);
-@@ -658,7 +695,7 @@ s32 cellSpursGetNumSpuThread(const CellSpurs* spurs, u32* nThreads)
+@@ -658,7 +723,7 @@ s32 cellSpursGetNumSpuThread(const CellSpurs* spurs, u32* nThreads)
          return CELL_SPURS_CORE_ERROR_STAT;
  
      /* out-param is guest BE */
@@ -374,7 +410,7 @@ index 19a8516..e8277d3 100644
      (void)nThreads_h;
      return CELL_OK;
  }
-@@ -1050,7 +1087,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
+@@ -1050,7 +1115,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
              g_ydkj_real_taskset_ea = taskset_ea;
              g_ydkj_real_taskid     = i;
  
@@ -383,7 +419,7 @@ index 19a8516..e8277d3 100644
                     " ctx=0x%08X lsp=%08X %08X %08X %08X)\n",
                     s_tasks[i].id, elf, task_arg[0], task_arg[1], task_arg[2], task_arg[3],
                     context_ea, task_lsp[0], task_lsp[1], task_lsp[2], task_lsp[3]);
-@@ -1404,7 +1441,7 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
+@@ -1404,7 +1469,7 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
  
              /* wid out-param is guest BE */
              vm_write32((u32)(uintptr_t)wid, i);
@@ -392,7 +428,7 @@ index 19a8516..e8277d3 100644
                     i, pm, sizePm);
              spurs_api_unlock(si);
              return CELL_OK;
-@@ -1576,24 +1613,45 @@ s32 cellSpursWorkloadAttributeSetName(u64 attr_ea, u64 nameClass_ea, u64 nameIns
+@@ -1576,24 +1641,45 @@ s32 cellSpursWorkloadAttributeSetName(u64 attr_ea, u64 nameClass_ea, u64 nameIns
  
  s32 cellSpursRemoveWorkload(CellSpurs* spurs, CellSpursWorkloadId wid)
  {
@@ -444,7 +480,7 @@ index 19a8516..e8277d3 100644
      spurs_api_unlock(si);
      return CELL_OK;
  }
-@@ -1650,11 +1708,11 @@ static WklPm* spurs_resolve_pm(u32 wid)
+@@ -1650,11 +1736,11 @@ static WklPm* spurs_resolve_pm(u32 wid)
                                             w->sizePm);
      r->fn = spu_workload_find_img(fp, &r->image_id);
      r->resolved = r->fn ? 1 : -1;
@@ -458,7 +494,7 @@ index 19a8516..e8277d3 100644
                 wid, (unsigned long long)fp, w->sizePm);
          /* SPU_DUMP_MISS=<dir>: write the PM exactly as fingerprinted, like the
           * two miss paths in spu_workload.c. This path refused the workload
-@@ -1683,6 +1741,12 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
+@@ -1683,17 +1769,29 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
  {
      struct SpursPmSlot* slot = (struct SpursPmSlot*)p;
      struct SpursInst* si = slot->instance;
@@ -471,8 +507,11 @@ index 19a8516..e8277d3 100644
  #ifdef _WIN32
      { ULONG g = 256 * 1024; SetThreadStackGuarantee(&g); }
  #endif
-@@ -1692,8 +1756,14 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
-             SleepConditionVariableSRW(&si->wake, &si->lock, INFINITE, 0);
+     AcquireSRWLockExclusive(&si->lock);
+     for (;;) {
+         while (!slot->busy && !si->stopping)
+-            SleepConditionVariableSRW(&si->wake, &si->lock, INFINITE, 0);
++            SleepConditionVariableSRW(spurs_lane_cv(si, slot), &si->lock, INFINITE, 0);
          if (si->stopping && !slot->busy) break;
          ReleaseSRWLockExclusive(&si->lock);
 +        const uint64_t ft0 = PS3_FT_ON() ? ps3_ft_now() : 0;
@@ -486,7 +525,7 @@ index 19a8516..e8277d3 100644
          extern SPU_THREAD_LOCAL volatile unsigned g_spurs_pm_polls;
          unsigned polls = g_spurs_pm_polls;
          AcquireSRWLockExclusive(&si->lock);
-@@ -1702,8 +1772,13 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
+@@ -1702,8 +1800,13 @@ static DWORD WINAPI spurs_pm_worker(LPVOID p)
          spu_lockline_lock();
          vm_base[slot->ea + SPURS_WKL_CURCONT + wid] = si->active[wid];
          ef_line_end(slot->ea);
@@ -502,7 +541,7 @@ index 19a8516..e8277d3 100644
          slot->busy = 0;
          WakeAllConditionVariable(&si->wake);
      }
-@@ -1715,6 +1790,7 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+@@ -1715,6 +1818,7 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
  {
      struct SpursInst* si = (struct SpursInst*)p;
      int disabled = getenv("PS3_NO_SPURS_PM") != NULL;
@@ -510,7 +549,7 @@ index 19a8516..e8277d3 100644
      AcquireSRWLockExclusive(&si->lock);
      while (!si->stopping) {
          SleepConditionVariableSRW(&si->wake, &si->lock, 1, 0);
-@@ -1734,9 +1810,27 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+@@ -1734,9 +1838,27 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
                      vm_read8(ea + SPURS_WKL_STATE1 + wid) != 2 ||
                      !s_workloads[wid].in_use || s_workloads[wid].spurs_ea != ea)
                      continue;
@@ -540,7 +579,16 @@ index 19a8516..e8277d3 100644
                  if (!maxcont || si->active[wid] >= maxcont) continue;
                  WklPm* pm = spurs_resolve_pm(wid);
                  if (!pm) continue;
-@@ -1786,6 +1880,10 @@ static s32 spurs_scheduler_start(struct SpursInst* si)
+@@ -1763,7 +1885,7 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+                 vm_base[ea + SPURS_WKL_CURCONT + wid] = si->active[wid];
+                 ef_line_end(ea);
+                 slot->busy = 1;
+-                WakeAllConditionVariable(&si->wake);
++                spurs_wake_one(si, slot);
+                 break;
+             }
+         }
+@@ -1786,11 +1908,15 @@ static s32 spurs_scheduler_start(struct SpursInst* si)
          if (!slot->thread) goto failed;
      }
      si->coordinator = CreateThread(NULL, 1u << 20, spurs_kernel_thread, si, 0, NULL);
@@ -551,7 +599,22 @@ index 19a8516..e8277d3 100644
      if (!si->coordinator) goto failed;
      return CELL_OK;
  failed:
-@@ -1853,6 +1951,9 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
+     AcquireSRWLockExclusive(&si->lock);
+-    si->stopping = 1; WakeAllConditionVariable(&si->wake);
++    si->stopping = 1; spurs_wake_everyone(si);
+     ReleaseSRWLockExclusive(&si->lock);
+     for (u32 sn = 0; sn < si->nspus; sn++) {
+         HANDLE h = si->slots[sn].thread;
+@@ -1809,7 +1935,7 @@ static s32 spurs_scheduler_stop(struct SpursInst* si, u32 ea)
+     if (si->stopping || si->starting) { ReleaseSRWLockExclusive(&si->lock); return CELL_SPURS_CORE_ERROR_BUSY; }
+     for (u32 wid = 0; wid < 16; wid++)
+         if (si->active[wid]) { ReleaseSRWLockExclusive(&si->lock); return CELL_SPURS_CORE_ERROR_BUSY; }
+-    si->stopping = 1; WakeAllConditionVariable(&si->wake);
++    si->stopping = 1; spurs_wake_everyone(si);
+     ReleaseSRWLockExclusive(&si->lock);
+     if (si->coordinator) { WaitForSingleObject(si->coordinator, INFINITE); CloseHandle(si->coordinator); si->coordinator = NULL; }
+     for (u32 sn = 0; sn < si->nspus; sn++) {
+@@ -1853,6 +1979,9 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
      s_workloads[wid].readyCount = value;
      /* The real store: the instance byte the kernel (poll thread) watches. */
      vm_write8(si->ea + SPURS_WKL_READY1 + wid, (u8)value);
@@ -561,7 +624,7 @@ index 19a8516..e8277d3 100644
      {   static int _n = 0;
          if (_n < 32)
              printf("[cellSpurs] ReadyCountStore(wid=%u, value=%u)\n", wid, value);
-@@ -2733,6 +2834,7 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2733,6 +2862,7 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
  static DWORD WINAPI jc_thread(LPVOID p)
  {
      int slot = (int)(intptr_t)p;
@@ -569,7 +632,7 @@ index 19a8516..e8277d3 100644
      /* TIMING PROBE (SPURS_JC_DELAY=ms): the real jm2 chain walker is async and
       * picks up jobs as the PPU appends them + fills their descriptors. Our walk
       * is one-shot; if it reads descriptors before the PPU populates the I/O
-@@ -3080,7 +3182,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
+@@ -3080,7 +3210,7 @@ s32 cellSpursGetInfo(u64 spurs_ea, u64 info_ea)
      static int _n = 0;
      if (PS3_LOG_FIRST(_n, 4)) printf("[cellSpurs] GetInfo(spurs=0x%08X info=0x%08X)\n", (u32)spurs_ea, (u32)info_ea);
      if (info_ea) {

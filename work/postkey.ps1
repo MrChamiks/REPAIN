@@ -19,7 +19,7 @@ public class PK2 {
     return found; } }
 '@
 }
-if (-not $ProcId) { $ProcId = [int](Get-Content D:\PainRecomp\work\live.pid) }
+if (-not $ProcId) { $ProcId = [int](Get-Content E:\GAMES\PainRecomp\work\live.pid) }
 $vk = @{ F1 = 0x70; UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; ENTER = 0x0D; ESC = 0x1B }
 $h = [PK2]::Find([uint32]$ProcId)
 if ($h -eq [IntPtr]::Zero) { "PainRecomp window (pid $ProcId) not found"; return }

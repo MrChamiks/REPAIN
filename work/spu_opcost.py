@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 
 prof, mp, obj, csrc, prefix = sys.argv[1:6]
 want_tid = sys.argv[6] if len(sys.argv) > 6 else None
-objdump = r'D:\PainRecomp\tools\llvm\bin\llvm-objdump.exe'
+objdump = r'E:\GAMES\PainRecomp\tools\llvm\bin\llvm-objdump.exe'
 base = 0x140000000
 
 # exe symbols

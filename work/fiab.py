@@ -4,7 +4,7 @@ moving objects' pixels (FI_OV set, eval only), weighted by their share of the fr
 import re, sys
 
 for name in sys.argv[1:]:
-    L = [l for l in open(rf'D:\PainRecomp\work\auto760_{name}\run.err', errors='ignore') if 'FI-EVAL' in l]
+    L = [l for l in open(rf'E:\GAMES\PainRecomp\work\auto760_{name}\run.err', errors='ignore') if 'FI-EVAL' in l]
     v = [tuple(map(float, m.groups())) for l in L for m in
          [re.search(r'interp ([\d.]+) \| blend ([\d.]+) \| repeat [\d.]+ \| interp/blend [\d.]+ \| B interp ([\d.]+)', l)] if m]
     v = [x for x in v if x[1] > 3]

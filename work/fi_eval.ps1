@@ -6,8 +6,8 @@ param([string]$Name = 'fieval', [string]$Params = '', [switch]$Fly, [int]$Scale 
 $e = @{ PAIN_INTERP = '1'; PAIN_FI_EVAL = '1'; PAIN_RES_SCALE = "$Scale" }
 if ($Params) { $e.PAIN_FI_P = $Params }
 $act = @(); if ($Fly) { $act = @('press:0x4000:6') }
-& D:\PainRecomp\work\bench.ps1 -Seconds $Seconds -Name $Name -Env $e -Actions $act 2>&1 | Select-String -Pattern 'FAILED' | ForEach-Object Line
-$l = @(Select-String -Path "D:\PainRecomp\work\bench_$Name\run.err" -Pattern '\[FI-EVAL\]' | ForEach-Object Line)
+& E:\GAMES\PainRecomp\work\bench.ps1 -Seconds $Seconds -Name $Name -Env $e -Actions $act 2>&1 | Select-String -Pattern 'FAILED' | ForEach-Object Line
+$l = @(Select-String -Path "E:\GAMES\PainRecomp\work\bench_$Name\run.err" -Pattern '\[FI-EVAL\]' | ForEach-Object Line)
 $l | Select-Object -Last 6
 if ($l.Count) {
     $v = $l | ForEach-Object { if ($_ -match 'interp ([\d.]+) \| blend ([\d.]+) \| repeat ([\d.]+)') { ,@([double]$matches[1], [double]$matches[2], [double]$matches[3]) } }

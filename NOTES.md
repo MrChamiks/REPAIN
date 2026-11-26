@@ -1676,3 +1676,37 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - `work\gh_release.py <tag> <title> <notes.md> <assets...>` creates the release at main and uploads the assets
   through the REST API with git's own github.com credential (no gh CLI). First: v0.760-2026.10.28.
 
+## Moved to E:\GAMES\PainRecomp; CPU, slow mode and shadows revisited (26 Nov)
+- The project moved from D:\PainRecomp to E:\GAMES\PainRecomp. Hard-coded paths rewritten in 31 scripts (work\*.ps1,
+  work\*.py, patches\*), .venv\pyvenv.cfg (home / executable) fixed by hand, port\build760 configured afresh (same
+  options: 0760, ThinLTO, AVX2 -- the command is in HANDOFF.md), the D:-bound build kept as port\build760_D. Full build
+  ~12 min. port\build (03.43) and port\build_nolto still point at D:. Smart App Control blocked the first launch of
+  the freshly linked exe once (as on 28 Oct); later launches ran.
+- CPU now, Downtown standing start view, 30 FPS (`work\cpuprof760.ps1 -Name x [-Env @{}] [-Depth n]`: PAIN_PROF over
+  -Secs + every thread's OS CPU over the same window + cpu_threads.py -> auto760_<x>\cpu_report.txt): ~6.5-7 cores.
+  Main PPU 77 %, RSX walker 76 %, job 203 3 x 73 %, replay 49 %, MainSpurs jobs (jobmod_1bd28ed96cb8_ef08) 5 lanes
+  29-44 % (~1.8 cores), vertex-fetch worker 20 % (the cross-frame cache did its job), Havok task pool 6 x ~14 %.
+- SPURS wake-ups: every lane of an instance slept on the one si->wake and every dispatch / lane return did
+  WakeAllConditionVariable -> handing a policy module to one MainSpurs lane woke all five. Each lane now sleeps on
+  its own slot->wake (spurs_wake_one / spurs_wake_everyone in cellSpurs.c; si->wake is the coordinator's alone).
+  SPURS_WAKEALL=1 = the old behaviour. Interleaved cpuab760 (now prints the process kernel time too): kernel 53-65 %
+  vs 62-69 %, process CPU within the noise -> a small gain (~0.1 core), kept. Not the lever for the Steam Deck.
+- "Slow mode" (heavy view at 21-23 FPS for a whole run, guest time 35 ms instead of 22 ms a frame, kernel time x2):
+  caught twice in 12 cpuab runs, both while the machine was in use (Deadlock running for the first one), and 0 times
+  in 8 profiled runs on an idle machine (`work\slowhunt760.ps1 [-Tries n] [-Below fps]` loops cpuprof760 until one
+  is slow). Most likely external CPU contention on a saturated 8C/16T machine, not an internal state. No fix.
+- Shadows: 12 consecutive RSX_CAP frames of the standing view (RSX_CAP=go:12:1) diffed pair by pair
+  (`work\bmpflicker.py a.bmp b.bmp out.png [thr] [scale]`: changed pixels in red + the biggest changed regions):
+  only animated objects change (police car, dog, waving statue, green arrow, a car arriving, the FPS counter) --
+  no shadow flicker with a still camera. The shadow map pass (zeta 0x1E10000, 2048x2048) draws with no culling and
+  no polygon offset (cull=0x0 in the manifest), depth LEQUAL; the guest viewport is plain (scale 1024,-1024,0.5,
+  offset 1024,1024,0.5: no half-pixel shift), the z lane uses the guest's scale/offset. The mask program
+  (fp 0x02E42001) is just shadow = PCF(tc1.xyz / tc1.w), tc1 from the VP (geometry pass, not a screen-space
+  reconstruction, so the undecoded NV4097_SET_SHADER_WINDOW 0x1D88 -- WPOS origin / pixel centre -- is not involved
+  here). The mask (rt 0xF10000) is clean except a hatched patch on one billboard (top right). The flicker seen in
+  flight is most likely shadow-edge swimming as the light frustum follows the camera -- possibly the game's own
+  look; not changed without a hardware reference.
+- 03.43 removal: NOT done. The repository holds 03.43 complete (work\recompiled tracked, port\prx, spu_jobs2) but
+  07.60 only partly: work\recompiled760 (149 MB) and port\prx760 (505 MB) are git-ignored (regenerated, or taken from
+  the release zips). Dropping 03.43 first needs a decision on how 07.60's generated sources are kept.
+

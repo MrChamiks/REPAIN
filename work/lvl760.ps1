@@ -4,13 +4,13 @@
 # -Nav: pad masks pressed on the theme select before choosing (0x10 up, 0x40 down, 0x80 left, 0x20 right),
 # e.g. -Nav 0x40,0x40 picks the bottom-left theme.
 param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Keep, [int[]]$Nav = @())
-$work = 'D:\PainRecomp\work'; $out = "$work\lvl760_$Name"
+$work = 'E:\GAMES\PainRecomp\work'; $out = "$work\lvl760_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $out | Out-Null
 $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
-$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1' }
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'E:/GAMES/PainRecomp/work/hdd1' }
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-$p = Start-Process -FilePath 'D:\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+$p = Start-Process -FilePath 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"E:\GAMES\PainRecomp\game\EBOOT_0760.ELF"' `
      -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"
 function Press($m, $w = 4) { "$m 12" | Set-Content -NoNewline $pad; Start-Sleep $w }

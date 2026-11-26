@@ -1,13 +1,13 @@
 # One rsxcap run with a PAIN_FP_EXPR probe; prints backbuffer stats and saves a PNG.
 # usage: fpprobe.ps1 <name> <fp_hex_or_empty> <hlsl expr> [frame]
 param([string]$Name, [string]$Fp, [string]$Expr, [int]$Frame = 1200, [int]$WaitSec = 80)
-$cd = "D:\PainRecomp\work\probe_$Name"; New-Item -ItemType Directory -Force $cd | Out-Null
+$cd = "E:\GAMES\PainRecomp\work\probe_$Name"; New-Item -ItemType Directory -Force $cd | Out-Null
 $env:RSX_CAP = "${Frame}:1:1"; $env:RSX_CAP_DIR = $cd
 if ($Expr) { $env:PAIN_FP_EXPR = $Expr } else { Remove-Item Env:PAIN_FP_EXPR -ErrorAction SilentlyContinue }
 if ($Fp) { $env:FP_TEX_FP = $Fp } else { Remove-Item Env:FP_TEX_FP -ErrorAction SilentlyContinue }
-$u = 'D:\PainRecomp\game\disc\PS3_GAME\USRDIR'
-$p = Start-Process -FilePath D:\PainRecomp\port\build\PainRecomp.exe -ArgumentList "`"$u\EBOOT.elf`"" `
-     -WorkingDirectory D:\PainRecomp\work -RedirectStandardOutput "$cd\run.out" -RedirectStandardError "$cd\run.err" -PassThru -NoNewWindow
+$u = 'E:\GAMES\PainRecomp\game\disc\PS3_GAME\USRDIR'
+$p = Start-Process -FilePath E:\GAMES\PainRecomp\port\build\PainRecomp.exe -ArgumentList "`"$u\EBOOT.elf`"" `
+     -WorkingDirectory E:\GAMES\PainRecomp\work -RedirectStandardOutput "$cd\run.out" -RedirectStandardError "$cd\run.err" -PassThru -NoNewWindow
 if (-not $p.WaitForExit($WaitSec * 1000)) { Stop-Process -Id $p.Id -Force }
 Add-Type -AssemblyName System.Drawing
 $f = "$cd\frame_00\backbuffer.bmp"

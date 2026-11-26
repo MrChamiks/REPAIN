@@ -12,7 +12,7 @@ public class RK2 { [DllImport("user32.dll")] public static extern bool SetForegr
 }
 $vk = @{ x = 0x58; c = 0x43; z = 0x5A; v = 0x56; enter = 0x0D; up = 0x26; down = 0x28; left = 0x25; right = 0x27 }[$Key.ToLower()]
 if (-not $vk) { "unknown key $Key"; return }
-$p = Get-Process -Id ([int](Get-Content D:\PainRecomp\work\rpcs3.pid)) -ErrorAction SilentlyContinue
+$p = Get-Process -Id ([int](Get-Content E:\GAMES\PainRecomp\work\rpcs3.pid)) -ErrorAction SilentlyContinue
 if (-not $p) { "rpcs3 not running"; return }
 if ([RK2]::GetForegroundWindow() -ne $p.MainWindowHandle) {   # an Alt tap breaks the next key in RPCS3, so only when needed
     [RK2]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [RK2]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)

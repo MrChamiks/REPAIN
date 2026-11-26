@@ -11,14 +11,14 @@
 param([int]$Seconds = 20, [switch]$Cap, [switch]$Prof, [string]$Name = 'last',
       [hashtable]$Env = @{}, [switch]$Keep, [switch]$Menu, [string[]]$Actions = @())
 
-$work = 'D:\PainRecomp\work'
+$work = 'E:\GAMES\PainRecomp\work'
 $out  = "$work\bench_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = "$out\run.err"; $sout = "$out\run.out"; $pad = "$out\pad.txt"
 '' | Set-Content -NoNewline $pad
 
-$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PERF = '1'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1' }
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PERF = '1'; PS3_HDD1_ROOT = 'E:/GAMES/PainRecomp/work/hdd1' }
 if ($Cap)  { $vars.RSX_CAP = '1:1:1'; $vars.RSX_CAP_MINDRAWS = '1500'; $vars.RSX_CAP_DIR = "$out\cap" }
 # Actions run once the level is on screen, before the measurement window:
 #   press:<mask>:<polls>  sleep:<ms>  cap (capture the next 2 frames, see RSX_CAP=go)
@@ -36,10 +36,10 @@ function Press($mask, $polls = 6) { "$mask $polls" | Set-Content -NoNewline $pad
 function Seen($file, $pat) { [bool](Select-String -Path $file -Pattern $pat -SimpleMatch -Quiet -ErrorAction SilentlyContinue) }
 function Count($file, $pat) { @(Select-String -Path $file -Pattern $pat -SimpleMatch -ErrorAction SilentlyContinue).Count }
 
-$autorun = 'D:\PainRecomp\game\disc\PS3_GAME\USRDIR\autorun.txt'
+$autorun = 'E:\GAMES\PainRecomp\game\disc\PS3_GAME\USRDIR\autorun.txt'
 if (-not $Menu) { Copy-Item -Force "$work\autorun_tutorial.txt" $autorun } else { Remove-Item -Force $autorun -ErrorAction SilentlyContinue }
-$p = Start-Process -FilePath D:\PainRecomp\port\build\PainRecomp.exe `
-     -ArgumentList "`"D:\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf`"" `
+$p = Start-Process -FilePath E:\GAMES\PainRecomp\port\build\PainRecomp.exe `
+     -ArgumentList "`"E:\GAMES\PainRecomp\game\disc\PS3_GAME\USRDIR\EBOOT.elf`"" `
      -WorkingDirectory $work -RedirectStandardOutput $sout -RedirectStandardError $log -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"
 try {
@@ -111,7 +111,7 @@ if (Test-Path "$out\cap\frame_00\backbuffer.bmp") {
     Get-ChildItem "$out\cap" -Directory | ForEach-Object { "capture: $($_.FullName)\backbuffer.png" }
 }
 if ($Prof -and (Test-Path "$out\prof.txt")) {
-    & D:\PainRecomp\tools\python\python.exe -I $work\prof_report.py "$out\prof.txt" D:\PainRecomp\port\build\PainRecomp.map 12 > "$out\prof_report.txt"
+    & E:\GAMES\PainRecomp\tools\python\python.exe -I $work\prof_report.py "$out\prof.txt" E:\GAMES\PainRecomp\port\build\PainRecomp.map 12 > "$out\prof_report.txt"
     "profile: $out\prof_report.txt"
 }
 

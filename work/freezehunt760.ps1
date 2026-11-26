@@ -5,12 +5,12 @@
 # work\auto760_<Name>_<i>\prof.txt (work\prof_hang.py <prof> port\build760\PainRecomp.map).
 param([string]$Theme = 'MovieLot', [int]$Runs = 6, [hashtable]$Env = @{}, [string]$Name = 'fz')
 foreach ($i in 1..$Runs) {
-    $n = "${Name}_$i"; $dir = "D:\PainRecomp\work\auto760_$n"
+    $n = "${Name}_$i"; $dir = "E:\GAMES\PainRecomp\work\auto760_$n"
     $e = @{ PERF = '1'; PAIN_BOOT_WATCHDOG = '0'; PAIN_PROF = "75:10:$dir\prof.txt"; PAIN_PROF_DEPTH = '12' }
     foreach ($k in $Env.Keys) { $e[$k] = $Env[$k] }
-    & D:\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000,0x0000,0x4000 -Env $e | Out-Null
+    & E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000,0x0000,0x4000 -Env $e | Out-Null
     for ($t = 0; $t -lt 40; $t++) { if (Select-String -Path "$dir\run.err" -Pattern '\[prof\] wrote' -Quiet) { break }; Start-Sleep 2 }
-    Stop-Process -Id (Get-Content D:\PainRecomp\work\live.pid) -Force -ErrorAction SilentlyContinue
+    Stop-Process -Id (Get-Content E:\GAMES\PainRecomp\work\live.pid) -Force -ErrorAction SilentlyContinue
     $v = @(Select-String -Path "$dir\run.err" -Pattern '\[PERF\] [\d.]+ fps.*?(\d+)k verts' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
     $drew = ($v | Where-Object { $_ -gt 0 }).Count -gt 0
     $last = $v | Select-Object -Last 4

@@ -4,14 +4,14 @@
 # drops under -SlowFps for 2 s; three at most). Logs and profiles end up in work\session_<Name>\. Returns when the game
 # is closed.
 param([string]$Name = (Get-Date -Format 'MMdd_HHmm'), [int]$SlowFps = 26, [hashtable]$Env = @{})
-$work = 'D:\PainRecomp\work'; $out = "$work\session_$Name"
+$work = 'E:\GAMES\PainRecomp\work'; $out = "$work\session_$Name"
 New-Item -ItemType Directory -Force $out | Out-Null
 Remove-Item "$work\slow_prof_*.txt", "$work\stall_prof_*.txt" -ErrorAction SilentlyContinue
 $vars = @{ PS3_VERBOSE = '0'; PERF = '1'; PAIN_PROF_SLOW = "$SlowFps" }
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
 try {
-    $p = Start-Process -FilePath 'D:\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+    $p = Start-Process -FilePath 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe' -ArgumentList '"E:\GAMES\PainRecomp\game\EBOOT_0760.ELF"' `
          -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru
     $p.Id | Set-Content "$out\pid.txt"
     "session started: pid $($p.Id), logs in $out"

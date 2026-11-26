@@ -13,7 +13,7 @@ from collections import Counter
 samples_path, map_path, exe, fname = sys.argv[1:5]
 want_tid = sys.argv[5] if len(sys.argv) > 5 else None
 base = 0x140000000
-objdump = r'D:\PainRecomp\tools\llvm\bin\llvm-objdump.exe'
+objdump = r'E:\GAMES\PainRecomp\tools\llvm\bin\llvm-objdump.exe'
 
 pat = re.compile(r'^\s*[0-9a-fA-F]{4}:[0-9a-fA-F]{8}\s+(\S+)\s+([0-9a-fA-F]{16})\s')
 syms = []

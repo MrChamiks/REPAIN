@@ -2,21 +2,21 @@
 # level through the game's dev autorun (game\update760_install\autorun.txt, read through PS3_BDVD_WRITES), wait
 # for the level script, screenshot the START view (work\auto760_<Name>\shot.png) and, with -Cap, RSX-capture it.
 param([string]$Theme = 'Axe', [string]$Challenge = 'FreePlay', [string]$Name = 'last', [hashtable]$Env = @{},
-      [switch]$Cap, [switch]$Keep, [switch]$Shot, [int]$Settle = 25, [int[]]$Press = @(), [string]$Exe = 'D:\PainRecomp\port\build760\PainRecomp.exe')
+      [switch]$Cap, [switch]$Keep, [switch]$Shot, [int]$Settle = 25, [int[]]$Press = @(), [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
 # -Press: pad masks sent (4 s apart) once the level script runs, before the screenshot (0x4000 = X)
-$work = 'D:\PainRecomp\work'; $out = "$work\auto760_$Name"
+$work = 'E:\GAMES\PainRecomp\work'; $out = "$work\auto760_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$out\cap" | Out-Null
-$ar = 'D:\PainRecomp\game\update760_install\autorun.txt'
+$ar = 'E:\GAMES\PainRecomp\game\update760_install\autorun.txt'
 "Theme= $Theme`r`nChallenge= $Challenge`r`nSolution= Themes/$Theme/Levels/SinglePlayer/$Challenge/scene_PS3Solution/Solution.chl`r`nCharacter= Jarvis`r`n" |
     Set-Content -NoNewline -Encoding ascii $ar
 $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
 # test windows open on the other monitor without taking the focus (the user may be playing on the main one)
-$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'D:/PainRecomp/work/hdd1';
+$vars = @{ PAD_FILE = $pad; PS3_VERBOSE = '0'; PS3_HDD1_ROOT = 'E:/GAMES/PainRecomp/work/hdd1';
            PAIN_WINDOW_MONITOR = 'other'; PAIN_WINDOW_NOACTIVATE = '1'; REPAIN_SET_vsync = '0' }
 if ($Cap) { $vars.RSX_CAP = 'go:2:1'; $vars.RSX_CAP_MINDRAWS = '1'; $vars.RSX_CAP_DIR = "$out\cap" }
 foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
 foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-$p = Start-Process -FilePath $Exe -ArgumentList '"D:\PainRecomp\game\EBOOT_0760.ELF"' `
+$p = Start-Process -FilePath $Exe -ArgumentList '"E:\GAMES\PainRecomp\game\EBOOT_0760.ELF"' `
      -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"
 try {

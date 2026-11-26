@@ -1,4 +1,4 @@
-# PAIN (BCES00548) — passation de session (24 oct. 2026, soir)
+# PAIN (BCES00548) — passation de session (mise à jour le 26 nov. 2026)
 
 Recompilation statique du jeu PS3 **PAIN** en exécutable Windows natif (`PainRecomp.exe`), avec ps3recomp.
 Le jeu tourne **sans RPCS3**. RPCS3, dans `tools\`, ne sert que de référence. Le jeu est jouable ; le travail
@@ -15,11 +15,11 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 - **Plafonds de quota :** s'arrêter à **50 % hebdomadaire** ou à **80 % de la fenêtre de 5 h**.
   - Vérifier avec `mcp__ccd_session_mgmt__get_usage` avant les étapes lourdes : rebuild complet, benchs.
   - Au moment de la passation (25 oct., ~2 h 30) : ~39 % hebdo.
-- **Dépôt git (25 oct.)** : `D:\PainRecomp` est le dépôt privé https://github.com/MrChamiks/REPAIN (branche
+- **Dépôt git (25 oct.)** : `E:\GAMES\PainRecomp` (anciennement `D:\PainRecomp`, déplacé en nov.) est le dépôt privé https://github.com/MrChamiks/REPAIN (branche
   `main`), avec sources, scripts, notes, données du jeu (LFS pour `CacheData.pak` et le film) et
   `work\recompiled`. Pas `tools\` ni le checkout `ps3recomp\` : ses modifications vont toujours dans
   `patches\ps3recomp-pain.patch` (voir §3), à régénérer avant chaque commit.
-- **Aucune installation système, pas de Docker.** Tous les outils sont portables, dans `D:\PainRecomp\tools`.
+- **Aucune installation système, pas de Docker.** Tous les outils sont portables, dans `E:\GAMES\PainRecomp\tools`.
 - Ne pas confondre avec l'autre projet de l'utilisateur, « Le Comptoir », qui vit dans `D:\LeComptoir` :
   jamais rien de ce projet dans PainRecomp.
 
@@ -54,7 +54,7 @@ L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
   - `python work\pngdiff.py work\bench_fph1\cap\frame_00\backbuffer.png <autre>`.
   - Référence : `bench_fph1`. 0 à ~200 px d'écart = animation, donc normal.
 - **Timeline :**
-  - Lancer avec `-Env @{PS3_FTRACE='31:3:D:\PainRecomp\work\x_trace.txt'}` et `-Seconds 7`.
+  - Lancer avec `-Env @{PS3_FTRACE='31:3:E:\GAMES\PainRecomp\work\x_trace.txt'}` et `-Seconds 7`.
   - Puis analyser avec :
     - `work\ft_main.py` : temps bloqué par frame du thread principal ;
     - `work\ft_who_runs.py` : qui tourne pendant une attente ;
@@ -229,7 +229,7 @@ du job 203 (voies à 70 % en moyenne, 100 % pendant les attentes) et des tâches
 2. **Surcoût SPU runtime/dispatch (~23 %) et policy module (~13 %)** sur les threads du job 203.
    ⚠ Avec ThinLTO, le profil attribue mal une partie des échantillons (fonctions mal nommées) : pour viser
    précisément, profiler le build sans LTO `port\build_nolto` (déjà configuré ; `cmake --build
-   port/build_nolto`, puis `bench.ps1 -Prof -Exe D:\PainRecomp\port\build_nolto\PainRecomp.exe`). Mesuré
+   port/build_nolto`, puis `bench.ps1 -Prof -Exe E:\GAMES\PainRecomp\port\build_nolto\PainRecomp.exe`). Mesuré
    ainsi, le surcoût est plat : branchement indirect ~5 %, moteur DMA ~6 %, dispatch du PM ~10 %.
 3. **Travail propre du thread principal (~22 ms)** : la boucle `func_004F3C28` (appelée depuis la boucle de
    frame via `func_0018FBE4`) fait ~345 000 vérifications de handle par frame ; le coût est dominé par les
@@ -263,7 +263,7 @@ du job 203 (voies à 70 % en moyenne, 100 % pendant les attentes) et des tâches
   - `spu_*.py` ;
   - `j203_hooks.py` ;
   - `tests\test_spu_ff.c` (bit-exactitude des flottants SPU, `cflts` compris).
-- **Mémoire de session** : `C:\Users\delab\.claude\projects\D--PainRecomp\memory\` (plafonds de quota).
+- **Mémoire de session** : `C:\Users\delab\.claude\projects\E--\memory\painrecomp-project.md` (l'ancienne mémoire liée à D: n'existe plus).
 
 ## Prochaine étape (interpolation) — demandée par l'utilisateur
 Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec l'interpolation. Plan prévu :
@@ -358,3 +358,23 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
 - Trois étages (NOTES « Cross-frame vertex cache ») : réutilisation des fetchs répétés dans une époque de synchro
   (RSX_VF_DEDUP), lignes de sommets compactes (VP_PACK, ~34 o au lieu de 256), cache GPU inter-images
   (RSX_VF_CACHE_MB=64, 92-97 % de hits). Pool de conversion -70 % de cycles. Vérifs : RSX_VF_DEDUP=2, RSX_VFC_CHECK=1.
+## Session du 26 nov. — déménagement sur E:
+- Le projet est passé de `D:\PainRecomp` à **`E:\GAMES\PainRecomp`**. Chemins réécrits dans 31 scripts (`work\*.ps1`,
+  `work\*.py`, `patches\*`) ; `.venv\pyvenv.cfg` corrigé à la main (hors git).
+- `port\build760` reconfiguré et recompilé ici avec les mêmes options (0760, ThinLTO, AVX2 ; ~12 min) :
+  `cmake -S port -B port/build760 -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_TOOLCHAIN_FILE=E:/GAMES/PainRecomp/port/toolchain-portable.cmake -DPS3RECOMP_DIR=E:/GAMES/PainRecomp/ps3recomp
+  -DRECOMP_DIR=E:/GAMES/PainRecomp/work/recompiled760 -DPORT_SPU_INPUTS=E:/GAMES/PainRecomp/game/EBOOT_0760.ELF
+  -DPAIN_GAME_VERSION=0760 -DPAIN_PPU_LTO=ON -DPAIN_AVX2=ON -DPORT_ENABLE_SPU=ON -DSPU_DIR=E:/GAMES/PainRecomp/port/spu`.
+  L'ancien dossier lié à D: est gardé sous `port\build760_D` (à supprimer une fois validé). `port\build` (03.43)
+  et `port\build_nolto` pointent encore vers D: : à reconfigurer de la même façon s'ils resservent.
+- Vérifié : `autorun760.ps1 -Theme Downtown` charge le niveau, vue lourde 29–30 FPS (~21 M sommets), cache de
+  shaders chaud (0 MISS).
+- Même session (détails : NOTES « Moved to E:\GAMES\PainRecomp; CPU, slow mode and shadows revisited ») :
+  - CPU de la vue lourde ~6,5–7 cœurs ; outil `work\cpuprof760.ps1` (profil + CPU par thread en un rapport) ;
+  - SPURS : chaque voie dort sur sa propre variable de condition (plus de réveil des 5 voies MainSpurs à chaque
+    job) ; petit gain de temps noyau, `SPURS_WAKEALL=1` pour l'ancien comportement ;
+  - « mode lent » (21–23 FPS sur tout un run) : 0 sur 8 runs machine au repos (`work\slowhunt760.ps1`), vu
+    seulement machine occupée → contention externe probable ;
+  - ombres : aucun scintillement sur 12 images de vue fixe (`work\bmpflicker.py`), masque propre sauf un panneau ;
+  - retrait de la 03.43 en attente d'une décision de l'utilisateur (la 07.60 n'est pas entièrement dans git).

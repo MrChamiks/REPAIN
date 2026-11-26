@@ -22,13 +22,13 @@ sig(hex16), size, funcs, unsupported}], and a registration TU (--register).
 Usage:
   python tools/lift_jobmods.py --jobmods <port>/spu/jobmods                                --out     <port>/spu                                --register <port>/spu/jobmods_register.c
 """
-import sys as _s; _s.path.insert(0, r'D:\PainRecomp\ps3recomp\tools')
+import sys as _s; _s.path.insert(0, r'E:\GAMES\PainRecomp\ps3recomp\tools')
 import argparse, glob, hashlib, json, os, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from wrap_spu_elf import wrap
 
 ROOT   = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-LIFTER = r"D:\PainRecomp\ps3recomp\tools\spu_lifter.py"
+LIFTER = r"E:\GAMES\PainRecomp\ps3recomp\tools\spu_lifter.py"
 BASE   = 0x4000
 
 # Per-module code/data boundary, keyed by the module's content hash -- so this
