@@ -411,6 +411,20 @@ static void fr_auto_spam(ppu_context* ctx)
             fprintf(stderr, "%s\n", line);
         }
     }
+    if (s_ticks == 750) {                               /* every CPlayer-shaped object in the heap */
+        int found = 0;
+        for (uint32_t a = 0x40000000u; a < 0x4C000000u && found < 24; a += 16) {
+            uint32_t vp = vm_read32(a);
+            if (vp < 0x700000u || vp > 0x720000u) continue;
+            if (vm_read32((uint64_t)a + FR_POS_OFF + 12) != 0x3F800000u) continue;
+            uint32_t body = vm_read32((uint64_t)a + FR_BODY_PTR);
+            if (body < 0x40000000u || body > 0x50000000u) continue;
+            found++;
+            fprintf(stderr, "[freeroam] CPlayer-like object 0x%08X vptr 0x%08X pos=(%.2f %.2f %.2f) state=%u anim=%u\n", a, vp,
+                    fr_f(a + FR_POS_OFF), fr_f(a + FR_POS_OFF + 4), fr_f(a + FR_POS_OFF + 8),
+                    vm_read32((uint64_t)a + 0xC0A0), vm_read32((uint64_t)a + 0xBF0C));
+        }
+    }
     if (s_ticks == 720 && fr_impl_this()) {             /* script object ids below 100000: who is what? */
         for (int id = 0; id <= 40; id++) {
             fr_call_args q = {};

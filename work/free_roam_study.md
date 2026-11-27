@@ -350,3 +350,15 @@ Module inactif sans `PAIN_FREEROAM=1` (aucun effet sur le jeu normal). Variables
 1. Vérifier visuellement l'écriture directe (placer un PNJ dans le champ de la caméra ; trouver Jarvis via la caméra `0x25488` ou le champ « joueur lancé » de `theGameVars`).
 2. Décoder `0x56424` (cible du marcheur) : rediriger la cible du marcheur vers la position voulue par le stick = marche « native » avec animation.
 3. Sinon : déplacement par écriture directe + animation forcée dans la coroutine.
+
+## Compléments (27 nov., fin de soirée)
+* **Placement par l'API de script qui marche** : `0x83E50(this, id, f1=x, f2=y, f3=z)` avec `id = 100000 + n° d'entrée + 1` déplace le corps keyframé du PNJ
+  (`corps+0x140` progresse vers la cible, en suivant la cadence du moteur). `this` = objet `CScriptingImplementation` (vptr `0x706978`, trouvé à `0x742EC4`).
+  `CPlayer+0xBF40` n'est pas mis à jour par cet appel (copie « logique », le corps fait foi). L'écriture directe de la position (corps + `+0xBF40`) persiste aussi.
+* **Clips disponibles** (appel moteur `0x148FE0(char, n°)`) : #1–#3, #5 : MoveLoop(0), MoveFastLoop(1), BasicIdle(30) ; #4 : 0, 1 ; #6 : 0, 1, 29, 30 ;
+  #7 : 0, 1, StopFast(2), DodgeJump(22), DodgeDuck(23), 30 ; **#0 : aucun**. `SetCharacterAnimation` (`0x6DD84(this, id, n°)`) ne fait rien si le clip n'existe pas,
+  sinon joue le clip et écrit le n° dans `CPlayer+0xBF0C`, que la coroutine d'état 0 (`0x599CC`) rejoue.
+* **Impasse actuelle : la caméra / Jarvis.** Aucun objet « joueur humain » n'existe dans le tas ≥ 0x40000000 avec la forme d'un CPlayer (seuls les 8 PNJ) ;
+  les appels `SetCharacterAnimation` du script ne passent pas par la table de fonctions (appelés en direct), donc non interceptables. Sans la position de la
+  caméra on ne peut pas vérifier visuellement ni faire suivre l'avatar. Pistes : décoder `GameCamera::Update` (`0x25488`) et son champ « cible » ; ou caméra libre
+  du backend (approche A1, fichier `rsx_d3d12_backend.c` géré par la session perf) pilotée par la position de l'avatar.
