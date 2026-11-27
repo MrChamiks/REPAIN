@@ -117,6 +117,7 @@ unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame 
 extern "C" void* rsx_window_handle(void);  /* rsx_d3d12_backend.c: the game window */
 extern "C" void gcm_stuck_report(void);     /* cellGcmSys.c: FIFO state + walker history */
 extern "C" void rsx_d3d12_stall_report(void);   /* rsx_d3d12_backend.c: pending draws, vertex ring, flips */
+extern "C" volatile long g_rsx_flips_total;       /* rsx_d3d12_backend.c: presents handed to the backend */
 extern "C" void pain_prof_trigger(double secs, const char* path);   /* pain_prof.cpp */
 }
 
@@ -400,11 +401,16 @@ static DWORD WINAPI boot_watchdog(LPVOID)
      * and goes (debris piling up) spends its time, without guessing when to profile. */
     const char* esl = getenv("PAIN_PROF_SLOW"); const unsigned slow_fps = esl ? (unsigned)atoi(esl) : 0u;
     unsigned slow_run = 0, slow_n = 0; int slow_next = 0;
+    long last_pres = g_rsx_flips_total;
     for (int t = 0;; t++) {
         Sleep(1000);
         const unsigned flips = cellGcm_flip_request_count();
         const unsigned fps = flips - last_flips;
-        const int flowing = fps >= 10;      /* the game is presenting */
+        /* the game is presenting: guest flip requests, or the backend's own presents. In the stall
+         * (26-27 Nov: ~39 presents a second, ~1 texture call each, no vertices) the guest's flip
+         * counter stood still while the backend kept presenting -- the watchdog never fired. */
+        const long pres = g_rsx_flips_total; const long pps = pres - last_pres; last_pres = pres;
+        const int flowing = fps >= 10 || pps >= 10;
         last_flips = flips;
         const unsigned d = rsx_dbg_last_draws();
         if (d > most) most = d;
@@ -416,14 +422,20 @@ static DWORD WINAPI boot_watchdog(LPVOID)
                 slow_next = t + 20; slow_run = 0;
             }
         } else slow_run = 0;
-        if (t < 10 || !flowing) { run = 0; continue; }
-        if (d <= ceil_d) run++; else run = 0;
+        /* Nothing presented at all (no guest flip, no backend present) while the game runs on: the
+         * image is frozen -- the stall caught on 27 Nov, where the guest stopped requesting flips early
+         * in the boot while its draws kept coming (the vertex ring filled, every draw was dropped).
+         * Counted like the <= 1 draw stretch. */
+        const int frozen = t >= 10 && fps == 0 && pps == 0;
+        if (t < 10 || (!flowing && !frozen)) { run = 0; continue; }
+        if (frozen || d <= ceil_d) run++; else run = 0;
         if (run == secs) {
             /* Restart only a boot that never drew a menu: once a level has shown, a restart throws
              * the session away (and an automated run in a level was killed this way, 28 Oct). */
             const int boot = t < 180 && most < 100;
-            fprintf(stderr, "[watchdog] renderer stuck at <= %u draw/frame for %u s (t=%d s, most draws seen %u)%s\n",
-                    ceil_d, secs, t, most, boot ? ": boot on the network-init renderer, exit 75 for a restart" : ": report only");
+            fprintf(stderr, "[watchdog] renderer stuck (%s) for %u s (t=%d s, most draws seen %u)%s\n",
+                    frozen ? "nothing presented" : "<= 1 draw a frame", secs, t, most,
+                    boot ? ": boot on the network-init renderer, exit 75 for a restart" : ": report only");
             gcm_stuck_report();
             rsx_d3d12_stall_report();
             if (reports < 3) {

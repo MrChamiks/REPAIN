@@ -1,4 +1,4 @@
-# matrix760.ps1 -Scenarios 'Theme/Challenge/Character', ... [-Secs 30] [-ThrowEvery 5] [-Env @{}] [-Tag x]
+# matrix760.ps1 -Scenarios 'Theme/Challenge/Character[/solution path]', ... [-Secs 30] [-ThrowEvery 5] [-Env @{}] [-Tag x]
 # For each scenario: autorun760 into the level, START, then X every -ThrowEvery s (launch, the flight, the next
 # launch...) for -Secs, PERF on. Per run: the PERF fps of every 20-frame window after the level script started,
 # min / mean, windows under 29, the vertex range, and a verdict:
@@ -12,10 +12,11 @@ param([string[]]$Scenarios, [int]$Secs = 30, [int]$ThrowEvery = 5, [hashtable]$E
       [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
 $root = 'E:\GAMES\PainRecomp'; $work = "$root\work"
 function Run-One($sc, $name) {
-    $t, $c, $ch = $sc -split '/'
+    $t, $c, $ch, $sol = $sc -split '/', 4
     if (-not $ch) { $ch = 'Jarvis' }
+    if (-not $sol) { $sol = 'scene_PS3Solution/Solution.chl' }
     $e = @{ PERF = '1' }; foreach ($k in $Env.Keys) { $e[$k] = $Env[$k] }
-    & "$work\autorun760.ps1" -Theme $t -Challenge $c -Character $ch -Name $name -Settle 12 -Keep -Press 0x4000,0x0000 -Env $e -Exe $Exe | Out-Null
+    & "$work\autorun760.ps1" -Theme $t -Challenge $c -Character $ch -Solution $sol -Name $name -Settle 12 -Keep -Press 0x4000,0x0000 -Env $e -Exe $Exe | Out-Null
     $out = "$work\auto760_$name"; $pad = "$out\pad.txt"; $err = "$out\run.err"
     $pid2 = [int](Get-Content "$work\live.pid" -ErrorAction SilentlyContinue)
     $started = Select-String -Path $err -Pattern '[coro] start' -SimpleMatch -Quiet
@@ -47,6 +48,14 @@ function Run-One($sc, $name) {
         $(if ($s) { $s.Minimum } else { 0 }), $(if ($s) { $s.Average } else { 0 }),
         @($perf | Where-Object { $_.f -lt 29 }).Count, $perf.Count,
         $(if ($vv) { $vv.Minimum } else { 0 }), $(if ($vv) { $vv.Maximum } else { 0 }), $name
+    # PAIN_FI_STATS=1 (60 FPS runs): real frames that arrived late (> 37 ms) or went out without a midpoint
+    $fis = @(Select-String -Path $err -Pattern '\[FI-S\] 300 real frames: (\d+) without.*?37-50:(\d+) >50 ms:(\d+)' |
+             ForEach-Object { ,@([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value, [int]$_.Matches[0].Groups[3].Value) })
+    $fis = @($fis | Where-Object { $_[0] -eq 0 })   # gameplay blocks only: every real frame got its midpoint
+    if ($fis.Count) {
+        $nm = ($fis | ForEach-Object { $_[0] } | Measure-Object -Sum).Sum; $late = ($fis | ForEach-Object { $_[1] + $_[2] } | Measure-Object -Sum).Sum
+        $line += ' | 60fps in play: {0} late (> 37 ms) of {1}' -f $late, (300 * $fis.Count)
+    }
     return @{ verdict = $verdict; line = $line }
 }
 $i = 0

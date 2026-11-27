@@ -2,7 +2,8 @@
 Unzip them all into ONE folder (they share the layout of this repository) and run PlayPain760.cmd.
 
   REPAIN-760-1-programme.zip  PlayPain760.cmd, port\\build760\\PainRecomp.exe + the VC++ runtime DLLs, game\\EBOOT_0760.ELF,
-                              game\\prx760_lifted\\ (level scripts), work\\mods\\ (logo / texture mods), LISEZMOI.txt
+                              game\\prx760_lifted\\ (level scripts), work\\mods\\ (logo / texture mods),
+                              work\\shadercache\\ (compiled shaders, warm from the test runs), LISEZMOI.txt
   REPAIN-760-2-disque.zip     game\\disc\\ without CacheData.pak and the PS3 firmware update (PS3_UPDATE)
   REPAIN-760-3-cachedata.zip  game\\disc\\PS3_GAME\\USRDIR\\CacheData.pak
   REPAIN-760-4-maj.zip        game\\update760\\ (the 07.60 update data, DLC licences included)
@@ -68,7 +69,10 @@ pack('REPAIN-760-1-programme.zip', [
     ('port/build760/vcruntime140_1.dll', none),
     ('game/EBOOT_0760.ELF', none),
     ('game/prx760_lifted', none),
-    ('work/mods', none)])
+    ('work/mods', none),
+    # the compiled-shader cache (DXBC, hardware independent, keyed by the generated HLSL): a first play then
+    # skips most first-time D3DCompile hitches (10-40 ms each) -- built by this machine's test runs
+    ('work/shadercache', lambda r: r.endswith('.tmp'))])
 pack('REPAIN-760-2-disque.zip', [('game/disc', lambda r: r.startswith('game/disc/PS3_UPDATE/')
                                    or r.endswith('/CacheData.pak') or r.startswith('game/disc/cache/'))], level=1)
 pack('REPAIN-760-3-cachedata.zip', [('game/disc/PS3_GAME/USRDIR/CacheData.pak', none)], level=1)
