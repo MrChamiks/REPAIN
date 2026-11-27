@@ -50,6 +50,8 @@ extern "C" uint64_t    ppu_guest_call(uint32_t opd, uint64_t a0, uint64_t a1, ui
 #define PAIN_PRX_MAX_IMPORTS 512
 #define PAIN_PRX_ID_BASE     0x23000000u
 
+extern "C" void pain_freeroam_on_module_loaded(const pain_prx_desc* d);
+
 static uint32_t s_thunk_nid[PAIN_PRX_MAX_IMPORTS];
 static int      s_loaded = -1;          /* index into pain_prx_modules, -1 = none */
 
@@ -199,6 +201,7 @@ static int load_module(int idx)
     }
     fprintf(stderr, "[pain-prx] loaded %s (%u funcs, %u/%u imports bridged)\n",
             d->key, r.funcs_registered, patched, d->import_count);
+    pain_freeroam_on_module_loaded(d);   /* pain_freeroam.cpp: no-op unless PAIN_FREEROAM=1 */
     s_loaded = idx;
     return 1;
 }

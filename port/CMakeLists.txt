@@ -221,6 +221,7 @@ add_executable(${PROJECT_NAME}
     pain_coro.cpp
     pain_prof.cpp
     pain_mods.cpp
+    pain_freeroam.cpp
     ${PAIN_PRX_SOURCES}
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}
