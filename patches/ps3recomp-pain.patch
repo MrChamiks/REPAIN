@@ -289,6 +289,468 @@ index a2318a0..3e06030 100644
  s32 sceNpGetAccountAge(s32 userId, s32* age);
  s32 sceNpGetMyLanguages(SceNpMyLanguages* langs);
  
+diff --git a/libs/network/sceNpTrophy.c b/libs/network/sceNpTrophy.c
+index d956e6d..bbc3618 100644
+--- a/libs/network/sceNpTrophy.c
++++ b/libs/network/sceNpTrophy.c
+@@ -72,6 +72,204 @@ typedef struct {
+ static TrophyContext s_contexts[SCE_NP_TROPHY_MAX_CONTEXTS + 1];
+ static TrophyHandle  s_handles[SCE_NP_TROPHY_MAX_HANDLES + 1];
+ 
++/* ---------------------------------------------------------------------------
++ * The real trophy set: /dev_bdvd/PS3_GAME/TROPDIR/<commId>_<nn>/TROPHY.TRP
++ * (header 0x40, then entries of 0x40: name[32], be64 offset, be64 size).
++ * TROPCONF.SFM lists the trophies (id, hidden, ttype P/G/S/B); TROP.SFM and
++ * TROP_<lang>.SFM carry the names / details per language (UTF-8 XML).
++ * -----------------------------------------------------------------------*/
++#include "../../runtime/syscalls/sys_fs.h"   /* sys_fs_translate_path */
++
++#define TSET_LANGS 5                          /* en fr de es it */
++typedef struct {
++    char name[SCE_NP_TROPHY_NAME_MAX_SIZE];
++    char detail[SCE_NP_TROPHY_DESC_MAX_SIZE];
++} TrophyText;
++static struct {
++    int loaded, tried;
++    u8* trp; u32 trp_size;
++    u32 count;
++    u8 grade[SCE_NP_TROPHY_MAX_NUM_TROPHIES];
++    u8 hidden[SCE_NP_TROPHY_MAX_NUM_TROPHIES];
++    int text_done[TSET_LANGS];
++    char title[TSET_LANGS][SCE_NP_TROPHY_GAME_TITLE_MAX_SIZE];
++    char tdetail[TSET_LANGS][SCE_NP_TROPHY_GAME_DESC_MAX_SIZE];
++    TrophyText text[TSET_LANGS][SCE_NP_TROPHY_MAX_NUM_TROPHIES];
++} s_tset;
++static TrophyContext* s_tset_ctx;            /* the registered context the overlay shows */
++static volatile long s_toast[16]; static volatile long s_toast_w, s_toast_r;
++
++static u32 be32(const u8* p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
++static u64 be64(const u8* p) { return (u64)be32(p) << 32 | be32(p + 4); }
++
++static const u8* tset_file(const char* want, u32* size)
++{
++    if (!s_tset.trp || s_tset.trp_size < 0x40) return NULL;
++    const u32 n = be32(s_tset.trp + 0x10), esz = be32(s_tset.trp + 0x14);
++    for (u32 i = 0; i < n && 0x40 + (u64)(i + 1) * esz <= s_tset.trp_size; i++) {
++        const u8* e = s_tset.trp + 0x40 + (size_t)i * esz;
++        char nm[33]; memcpy(nm, e, 32); nm[32] = 0;
++        const u64 off = be64(e + 32), sz = be64(e + 40);
++        if (!strcmp(nm, want) && off + sz <= s_tset.trp_size) { *size = (u32)sz; return s_tset.trp + off; }
++    }
++    return NULL;
++}
++
++/* Copy the text between <tag> and </tag> starting at p (bounded by end),
++ * decoding the five XML entities. Returns the position after the close tag. */
++static const char* xml_text(const char* p, const char* end, const char* tag, char* out, size_t cap)
++{
++    char open[32], close[32];
++    snprintf(open, sizeof open, "<%s>", tag); snprintf(close, sizeof close, "</%s>", tag);
++    out[0] = 0;
++    const char* a = strstr(p, open); if (!a || a >= end) return p;
++    a += strlen(open);
++    const char* b = strstr(a, close); if (!b || b > end) return p;
++    size_t o = 0;
++    for (const char* q = a; q < b && o + 1 < cap; ) {
++        if (*q == '&') {
++            static const struct { const char* e; char c; } ents[] = {
++                {"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''} };
++            int hit = 0;
++            for (unsigned k = 0; k < 5; k++) {
++                const size_t l = strlen(ents[k].e);
++                if (q + l <= b && !strncmp(q, ents[k].e, l)) { out[o++] = ents[k].c; q += l; hit = 1; break; }
++            }
++            if (hit) continue;
++        }
++        out[o++] = *q++;
++    }
++    out[o] = 0;
++    return b + strlen(close);
++}
++
++static void tset_load(const SceNpCommunicationId* id)
++{
++    if (s_tset.tried) return;
++    s_tset.tried = 1;
++    char comm[16] = {0};
++    memcpy(comm, id->data, 9);
++    char guest[160], host[1024];
++    snprintf(guest, sizeof guest, "/dev_bdvd/PS3_GAME/TROPDIR/%s_%02u/TROPHY.TRP", comm, (unsigned)id->num);
++    sys_fs_translate_path(guest, host, (int)sizeof host);
++    FILE* f = fopen(host, "rb");
++    if (!f) { printf("[sceNpTrophy] no trophy pack at %s (%s)\n", guest, host); return; }
++    fseek(f, 0, SEEK_END); const long sz = ftell(f); fseek(f, 0, SEEK_SET);
++    s_tset.trp = (u8*)malloc((size_t)sz);
++    if (!s_tset.trp || fread(s_tset.trp, 1, (size_t)sz, f) != (size_t)sz) {
++        fclose(f); free(s_tset.trp); s_tset.trp = NULL; return; }
++    fclose(f);
++    s_tset.trp_size = (u32)sz;
++    if (be32(s_tset.trp) != 0xDCA24D00u) { printf("[sceNpTrophy] %s: not a TRP\n", host); return; }
++    u32 csz = 0;
++    const char* conf = (const char*)tset_file("TROPCONF.SFM", &csz);
++    if (!conf) { printf("[sceNpTrophy] %s: no TROPCONF.SFM\n", host); return; }
++    /* the SFM is not NUL-terminated inside the pack: work on a copy */
++    char* c = (char*)malloc(csz + 1); memcpy(c, conf, csz); c[csz] = 0;
++    for (const char* p = c; (p = strstr(p, "<trophy id=\"")) != NULL; p++) {
++        const int tid = atoi(p + 12);
++        if (tid < 0 || tid >= SCE_NP_TROPHY_MAX_NUM_TROPHIES) continue;
++        const char* h = strstr(p, "hidden=\""); const char* t = strstr(p, "ttype=\"");
++        const char* e = strchr(p, '>');
++        s_tset.hidden[tid] = h && e && h < e && h[8] == 'y';
++        const char g = t && e && t < e ? t[7] : 'B';
++        s_tset.grade[tid] = g == 'P' ? SCE_NP_TROPHY_GRADE_PLATINUM : g == 'G' ? SCE_NP_TROPHY_GRADE_GOLD
++                          : g == 'S' ? SCE_NP_TROPHY_GRADE_SILVER : SCE_NP_TROPHY_GRADE_BRONZE;
++        if ((u32)tid + 1 > s_tset.count) s_tset.count = (u32)tid + 1;
++    }
++    free(c);
++    s_tset.loaded = s_tset.count > 0;
++    printf("[sceNpTrophy] trophy pack %s_%02u: %u trophies\n", comm, (unsigned)id->num, s_tset.count);
++}
++
++static void tset_text(int lang)
++{
++    if (lang < 0 || lang >= TSET_LANGS) lang = 0;
++    if (!s_tset.loaded || s_tset.text_done[lang]) return;
++    s_tset.text_done[lang] = 1;
++    static const char* files[TSET_LANGS] = { "TROP.SFM", "TROP_02.SFM", "TROP_04.SFM", "TROP_03.SFM", "TROP_05.SFM" };
++    u32 sz = 0;
++    const u8* src = tset_file(files[lang], &sz);
++    if (!src) src = tset_file("TROP.SFM", &sz);
++    if (!src) return;
++    char* x = (char*)malloc(sz + 1); memcpy(x, src, sz); x[sz] = 0;
++    const char* end = x + sz;
++    xml_text(x, end, "title-name", s_tset.title[lang], sizeof s_tset.title[lang]);
++    xml_text(x, end, "title-detail", s_tset.tdetail[lang], sizeof s_tset.tdetail[lang]);
++    for (const char* p = x; (p = strstr(p, "<trophy id=\"")) != NULL; ) {
++        const int tid = atoi(p + 12);
++        const char* close = strstr(p, "</trophy>"); if (!close) break;
++        if (tid >= 0 && tid < SCE_NP_TROPHY_MAX_NUM_TROPHIES) {
++            TrophyText* t = &s_tset.text[lang][tid];
++            xml_text(p, close, "name", t->name, sizeof t->name);
++            xml_text(p, close, "detail", t->detail, sizeof t->detail);
++        }
++        p = close + 9;
++    }
++    free(x);
++}
++
++/* The language of the strings handed to the game: PS3_LANG (code or number), else Windows'. */
++static int tset_game_lang(void)
++{
++    const char* e = getenv("PS3_LANG");
++    if (e && *e) {
++        if (!strncmp(e, "fr", 2) || !strcmp(e, "2")) return 1;
++        if (!strncmp(e, "de", 2) || !strcmp(e, "4")) return 2;
++        if (!strncmp(e, "es", 2) || !strcmp(e, "3")) return 3;
++        if (!strncmp(e, "it", 2) || !strcmp(e, "5")) return 4;
++        return 0;
++    }
++#ifdef _WIN32
++    extern unsigned short __stdcall GetUserDefaultUILanguage(void);
++    switch (GetUserDefaultUILanguage() & 0x3FF) {
++    case 0x0C: return 1; case 0x07: return 2; case 0x0A: return 3; case 0x10: return 4; }
++#endif
++    return 0;
++}
++
++static void tset_toast_push(int id)
++{
++    const long w = s_toast_w;
++    if (w - s_toast_r >= 16) return;
++    s_toast[w & 15] = id;
++    s_toast_w = w + 1;
++}
++
++int ps3_trophy_count(void) { return s_tset.loaded && s_tset_ctx ? (int)s_tset.count : 0; }
++const char* ps3_trophy_title(int lang)
++{
++    tset_text(lang);
++    return s_tset.title[lang < 0 || lang >= TSET_LANGS ? 0 : lang];
++}
++int ps3_trophy_get(int id, int lang, const char** name, const char** detail,
++                   int* grade, int* hidden, int* unlocked, u64* unix_time)
++{
++    if (!ps3_trophy_count() || id < 0 || (u32)id >= s_tset.count) return 0;
++    if (lang < 0 || lang >= TSET_LANGS) lang = 0;
++    tset_text(lang);
++    if (name) *name = s_tset.text[lang][id].name;
++    if (detail) *detail = s_tset.text[lang][id].detail;
++    if (grade) *grade = s_tset.grade[id];
++    if (hidden) *hidden = s_tset.hidden[id];
++    if (unlocked) *unlocked = s_tset_ctx->unlocked[id];
++    if (unix_time) *unix_time = s_tset_ctx->unlock_time[id];
++    return 1;
++}
++const u8* ps3_trophy_icon(int id, u32* size)
++{
++    char nm[16];
++    if (id < 0) snprintf(nm, sizeof nm, "ICON0.PNG"); else snprintf(nm, sizeof nm, "TROP%03d.PNG", id);
++    return tset_file(nm, size);
++}
++int ps3_trophy_toast_pop(void)
++{
++    if (s_toast_r == s_toast_w) return -1;
++    const int id = (int)s_toast[s_toast_r & 15];
++    s_toast_r = s_toast_r + 1;
++    return id;
++}
++
+ /* ---------------------------------------------------------------------------
+  * Persistent storage helpers
+  * -----------------------------------------------------------------------*/
+@@ -221,6 +419,7 @@ s32 sceNpTrophyTerm(void)
+             trophy_save(&s_contexts[i]);
+     }
+ 
++    s_tset_ctx = NULL;
+     memset(s_contexts, 0, sizeof(s_contexts));
+     memset(s_handles, 0, sizeof(s_handles));
+     s_trophy_initialized = 0;
+@@ -270,6 +469,7 @@ s32 sceNpTrophyDestroyContext(SceNpTrophyContext context)
+         trophy_save(&s_contexts[context]);
+ 
+     s_contexts[context].in_use = 0;
++    if (s_tset_ctx == &s_contexts[context]) s_tset_ctx = NULL;
+     printf("[sceNpTrophy] DestroyContext(ctx=%d)\n", context);
+     return CELL_OK;
+ }
+@@ -334,8 +534,11 @@ s32 sceNpTrophyRegisterContext(SceNpTrophyContext context,
+     if (!g_ps3_guest_caller) return SCE_NP_TROPHY_ERROR_UNKNOWN;
+ 
+     /* Load any previously saved trophy data */
++    tset_load(&s_contexts[context].commId);
++    if (s_tset.loaded) s_contexts[context].total_trophies = s_tset.count;
+     trophy_load(&s_contexts[context]);
+     s_contexts[context].registered = 1;
++    if (s_tset.loaded) s_tset_ctx = &s_contexts[context];
+ 
+     printf("[sceNpTrophy] RegisterContext(ctx=%d, handle=%d, statusCb=0x%08X, "
+            "arg=0x%08X) -> loaded saved data\n", context, handle, statusCb, arg);
+@@ -404,31 +607,33 @@ s32 sceNpTrophyGetGameInfo(SceNpTrophyContext context,
+ 
+     if (!s_contexts[context].registered)
+         return SCE_NP_TROPHY_ERROR_CONTEXT_NOT_REGISTERED;
+-    details = GUEST_PTR(details, SceNpTrophyGameDetails*);
+-    data = GUEST_PTR(data, SceNpTrophyGameData*);
+-
++    /* Guest structs, big-endian: SceNpTrophyGameDetails = 5 x be32 (numTrophies,
++     * numPlatinum, numGold, numSilver, numBronze), title[128], description[1024],
++     * reserved[4] (0x498 bytes); SceNpTrophyGameData = 5 x be32 unlocked counts.
++     * (These were written host-endian: numTrophies 32 read as 0x20000000, PAIN
++     * then sized its per-trophy table as 0x20000000 * 8 -> 0 bytes and its info
++     * loop trampled the heap, its own trophy context included.) */
++    TrophyContext* tc = &s_contexts[context];
++    u32 cnt[5] = {0}, got[5] = {0};             /* [0] all, then by grade 1 P, 2 G, 3 S, 4 B */
++    for (u32 i = 0; i < tc->total_trophies; i++) {
++        const u32 g = s_tset.loaded ? s_tset.grade[i] : SCE_NP_TROPHY_GRADE_BRONZE;
++        cnt[0]++; cnt[g]++;
++        if (tc->unlocked[i]) { got[0]++; got[g]++; }
++    }
++    const int L = tset_game_lang();
++    tset_text(L);
+     if (details) {
+-        memset(details, 0, sizeof(SceNpTrophyGameDetails));
+-        details->numTrophies = 32; /* default trophy set */
+-        details->numPlatinum = 1;
+-        details->numGold     = 2;
+-        details->numSilver   = 8;
+-        details->numBronze   = 21;
+-        strncpy(details->title, "PS3 Game",
+-                SCE_NP_TROPHY_GAME_TITLE_MAX_SIZE - 1);
+-        strncpy(details->description, "Trophy set",
+-                SCE_NP_TROPHY_GAME_DESC_MAX_SIZE - 1);
++        const u32 ea = GUEST_EA(details);
++        memset(vm_base + ea, 0, 0x498);
++        for (int k = 0; k < 5; k++) vm_write32(ea + 4 * k, cnt[k]);
++        const char* t = s_tset.loaded && s_tset.title[L][0] ? s_tset.title[L] : "PS3 Game";
++        const char* dsc = s_tset.loaded ? s_tset.tdetail[L] : "";
++        strncpy((char*)vm_base + ea + 20, t, 127);
++        strncpy((char*)vm_base + ea + 20 + 128, dsc, 1023);
+     }
+-
+     if (data) {
+-        memset(data, 0, sizeof(SceNpTrophyGameData));
+-        data->unlockedTrophies = trophy_count_unlocked(&s_contexts[context]);
+-        /* Count by grade would require per-trophy grade data;
+-         * return conservative estimates */
+-        data->unlockedPlatinum = 0;
+-        data->unlockedGold     = 0;
+-        data->unlockedSilver   = 0;
+-        data->unlockedBronze   = data->unlockedTrophies;
++        const u32 ea = GUEST_EA(data);
++        for (int k = 0; k < 5; k++) vm_write32(ea + 4 * k, got[k]);
+     }
+ 
+     printf("[sceNpTrophy] GetGameInfo(ctx=%d)\n", context);
+@@ -455,27 +660,35 @@ s32 sceNpTrophyGetTrophyInfo(SceNpTrophyContext context,
+ 
+     if (trophyId < 0 || (u32)trophyId >= s_contexts[context].total_trophies)
+         return SCE_NP_TROPHY_ERROR_INVALID_ARGUMENT;
+-    details = GUEST_PTR(details, SceNpTrophyDetails*);
+-    data = GUEST_PTR(data, SceNpTrophyData*);
+-
++    /* Guest structs, big-endian: SceNpTrophyDetails = be32 trophyId, be32 grade,
++     * name[128], description[1024], hidden, reserved[3] (0x488 bytes);
++     * SceNpTrophyData = be64 timestamp (CellRtcTick, us since 0001-01-01),
++     * be32 trophyId, unlocked, reserved[3] (16 bytes). */
++    TrophyContext* tc = &s_contexts[context];
++    const int L = tset_game_lang();
++    tset_text(L);
++    const int hid = s_tset.loaded && s_tset.hidden[trophyId];
+     if (details) {
+-        memset(details, 0, sizeof(SceNpTrophyDetails));
+-        details->trophyId = (u32)trophyId;
+-        details->trophyGrade = SCE_NP_TROPHY_GRADE_BRONZE;
+-        snprintf(details->name, SCE_NP_TROPHY_NAME_MAX_SIZE,
+-                 "Trophy %d", trophyId);
+-        snprintf(details->description, SCE_NP_TROPHY_DESC_MAX_SIZE,
+-                 "Trophy #%d description", trophyId);
+-        details->hidden = 0;
++        const u32 ea = GUEST_EA(details);
++        memset(vm_base + ea, 0, 0x488);
++        vm_write32(ea, (u32)trophyId);
++        vm_write32(ea + 4, s_tset.loaded ? s_tset.grade[trophyId] : SCE_NP_TROPHY_GRADE_BRONZE);
++        if (s_tset.loaded) {
++            strncpy((char*)vm_base + ea + 8, s_tset.text[L][trophyId].name, 127);
++            strncpy((char*)vm_base + ea + 8 + 128, s_tset.text[L][trophyId].detail, 1023);
++        } else
++            snprintf((char*)vm_base + ea + 8, 128, "Trophy %d", trophyId);
++        vm_write8(ea + 0x484, (u8)hid);
+     }
+-
+     if (data) {
+-        memset(data, 0, sizeof(SceNpTrophyData));
+-        data->trophyId = (u32)trophyId;
+-        data->unlocked = s_contexts[context].unlocked[trophyId];
+-        data->timestamp = s_contexts[context].unlock_time[trophyId];
++        const u32 ea = GUEST_EA(data);
++        const u64 t = tc->unlock_time[trophyId];
++        vm_write64(ea, tc->unlocked[trophyId] && t ? (t + 62135596800ull) * 1000000ull : 0);
++        vm_write32(ea + 8, (u32)trophyId);
++        vm_write8(ea + 12, tc->unlocked[trophyId] ? 1 : 0);
++        vm_write8(ea + 13, 0); vm_write8(ea + 14, 0); vm_write8(ea + 15, 0);
+     }
+-
++    if (hid && !tc->unlocked[trophyId]) return SCE_NP_TROPHY_ERROR_HIDDEN;
+     return CELL_OK;
+ }
+ 
+@@ -513,14 +726,25 @@ s32 sceNpTrophyUnlockTrophy(SceNpTrophyContext context,
+            context, s_contexts[context].commId.data);
+     printf("************************************************************\n");
+ 
+-    /* Save immediately */
+-    trophy_save(&s_contexts[context]);
++    tset_toast_push(trophyId);
+ 
+-    /* Check if all non-platinum trophies are unlocked -> platinum */
+-    if (platinumId) {
+-        vm_write32((u32)(uintptr_t)platinumId, (u32)SCE_NP_TROPHY_INVALID_TROPHY_ID);
+-        /* Simplified: don't auto-award platinum without grade info */
++    /* All the others unlocked -> the platinum, as the firmware does. */
++    SceNpTrophyId plat = SCE_NP_TROPHY_INVALID_TROPHY_ID;
++    TrophyContext* tc = &s_contexts[context];
++    if (s_tset.loaded) {
++        int pid = -1, rest = 1;
++        for (u32 i = 0; i < tc->total_trophies; i++) {
++            if (s_tset.grade[i] == SCE_NP_TROPHY_GRADE_PLATINUM) pid = (int)i;
++            else if (!tc->unlocked[i]) rest = 0;
++        }
++        if (pid >= 0 && rest && !tc->unlocked[pid]) {
++            tc->unlocked[pid] = 1; tc->unlock_time[pid] = (u64)time(NULL);
++            plat = pid; tset_toast_push(pid);
++            printf("[sceNpTrophy] platinum #%d unlocked\n", pid);
++        }
+     }
++    trophy_save(tc);
++    if (platinumId) vm_write32(GUEST_EA(platinumId), (u32)plat);
+ 
+     return CELL_OK;
+ }
+diff --git a/libs/network/sceNpTrophy.h b/libs/network/sceNpTrophy.h
+index 48faefd..32da7cb 100644
+--- a/libs/network/sceNpTrophy.h
++++ b/libs/network/sceNpTrophy.h
+@@ -18,22 +18,34 @@ extern "C" {
+ /* ---------------------------------------------------------------------------
+  * Error codes
+  * -----------------------------------------------------------------------*/
+-#define SCE_NP_TROPHY_ERROR_NOT_INITIALIZED         0x80551601
+-#define SCE_NP_TROPHY_ERROR_ALREADY_INITIALIZED     0x80551602
+-#define SCE_NP_TROPHY_ERROR_INVALID_ARGUMENT        0x80551603
+-#define SCE_NP_TROPHY_ERROR_OUT_OF_MEMORY           0x80551604
+-#define SCE_NP_TROPHY_ERROR_INVALID_CONTEXT         0x80551605
+-#define SCE_NP_TROPHY_ERROR_INVALID_HANDLE          0x80551606
+-#define SCE_NP_TROPHY_ERROR_CONTEXT_NOT_REGISTERED  0x80551607
+-#define SCE_NP_TROPHY_ERROR_ALREADY_EXISTS          0x80551608
+-#define SCE_NP_TROPHY_ERROR_NOT_FOUND               0x80551609
+-#define SCE_NP_TROPHY_ERROR_ALREADY_UNLOCKED        0x8055160A
+-#define SCE_NP_TROPHY_ERROR_PLATINUM_CANNOT_UNLOCK  0x8055160B
+-#define SCE_NP_TROPHY_ERROR_CONTEXT_ALREADY_REG     0x8055160C
+-#define SCE_NP_TROPHY_ERROR_INSUFFICIENT_SPACE      0x8055160D
+-#define SCE_NP_TROPHY_ERROR_PROCESSING              0x8055160E
+-#define SCE_NP_TROPHY_ERROR_ABORT                   0x8055160F
+-#define SCE_NP_TROPHY_ERROR_UNKNOWN                 0x805516FF
++/* The firmware's codes (0x800229xx): the title compares some of them -- PAIN's
++ * trophy-info loop treats HIDDEN (0x80022913) as a normal answer. The old
++ * 0x805516xx values were made up. */
++#define SCE_NP_TROPHY_ERROR_ALREADY_INITIALIZED     0x80022901
++#define SCE_NP_TROPHY_ERROR_NOT_INITIALIZED         0x80022902
++#define SCE_NP_TROPHY_ERROR_NOT_SUPPORTED           0x80022903
++#define SCE_NP_TROPHY_ERROR_CONTEXT_NOT_REGISTERED  0x80022904
++#define SCE_NP_TROPHY_ERROR_OUT_OF_MEMORY           0x80022905
++#define SCE_NP_TROPHY_ERROR_INVALID_ARGUMENT        0x80022906
++#define SCE_NP_TROPHY_ERROR_EXCEEDS_MAX             0x80022907
++#define SCE_NP_TROPHY_ERROR_INSUFFICIENT_SPACE      0x80022909
++#define SCE_NP_TROPHY_ERROR_UNKNOWN_CONTEXT         0x8002290A
++#define SCE_NP_TROPHY_ERROR_INVALID_FORMAT          0x8002290B
++#define SCE_NP_TROPHY_ERROR_INVALID_CONTEXT         0x8002290E
++#define SCE_NP_TROPHY_ERROR_PROCESSING              0x8002290F
++#define SCE_NP_TROPHY_ERROR_ABORT                   0x80022910
++#define SCE_NP_TROPHY_ERROR_UNKNOWN_HANDLE          0x80022911
++#define SCE_NP_TROPHY_ERROR_LOCKED                  0x80022912
++#define SCE_NP_TROPHY_ERROR_HIDDEN                  0x80022913
++#define SCE_NP_TROPHY_ERROR_PLATINUM_CANNOT_UNLOCK  0x80022914
++#define SCE_NP_TROPHY_ERROR_ALREADY_UNLOCKED        0x80022915
++#define SCE_NP_TROPHY_ERROR_INVALID_TYPE            0x80022916
++#define SCE_NP_TROPHY_ERROR_INVALID_HANDLE          0x80022917
++/* below: no exact firmware twin known, kept in the same range */
++#define SCE_NP_TROPHY_ERROR_ALREADY_EXISTS          0x80022920
++#define SCE_NP_TROPHY_ERROR_CONTEXT_ALREADY_REG     0x80022920
++#define SCE_NP_TROPHY_ERROR_NOT_FOUND               0x80022921
++#define SCE_NP_TROPHY_ERROR_UNKNOWN                 0x800229FF
+ 
+ /* ---------------------------------------------------------------------------
+  * Constants
+@@ -44,7 +56,7 @@ extern "C" {
+ 
+ #define SCE_NP_TROPHY_MAX_NUM_TROPHIES      128
+ #define SCE_NP_TROPHY_NAME_MAX_SIZE         128
+-#define SCE_NP_TROPHY_DESC_MAX_SIZE         256
++#define SCE_NP_TROPHY_DESC_MAX_SIZE         1024
+ #define SCE_NP_TROPHY_GAME_TITLE_MAX_SIZE   128
+ #define SCE_NP_TROPHY_GAME_DESC_MAX_SIZE    1024
+ 
+@@ -169,6 +181,19 @@ s32 sceNpTrophyGetGameProgress(SceNpTrophyContext context,
+ /* Set the trophy storage directory (defaults to "gamedata/trophies") */
+ void sceNpTrophySetStoragePath(const char* path);
+ 
++
++/* ---------------------------------------------------------------------------
++ * Host-side view of the registered trophy set (the overlay's F2 list and its
++ * unlock notifications). The set comes from the disc's TROPHY.TRP. lang: 0
++ * English, 1 French, 2 German, 3 Spanish, 4 Italian. Strings are UTF-8.
++ * -----------------------------------------------------------------------*/
++int ps3_trophy_count(void);              /* 0 until a context is registered */
++const char* ps3_trophy_title(int lang);
++int ps3_trophy_get(int id, int lang, const char** name, const char** detail,
++                   int* grade, int* hidden, int* unlocked, u64* unix_time);
++const u8* ps3_trophy_icon(int id, u32* size);   /* PNG bytes; id -1 = ICON0 */
++int ps3_trophy_toast_pop(void);          /* next freshly unlocked id, or -1 */
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
 index 19a8516..661af91 100644
 --- a/libs/spurs/cellSpurs.c
@@ -1752,7 +2214,7 @@ index 5d4276e..0bd1978 100644
  /* Process a command buffer segment.
   * buf:  pointer to command buffer data (host memory)
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 0ecca8e..bba19ff 100644
+index 0ecca8e..b9827a6 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -17,10 +17,15 @@
@@ -2194,7 +2656,7 @@ index 0ecca8e..bba19ff 100644
          PostQuitMessage(0);
          return 0;
      case WM_KEYDOWN:
-+        if (wp == VK_F1 || ovl_is_open()) { ovl_key(wp); return 0; }   /* the overlay eats keys */
++        if (wp == VK_F1 || wp == VK_F2 || ovl_is_open()) { ovl_key(wp); return 0; }   /* the overlay eats keys */
          if (wp == VK_ESCAPE) {
              s_d3d.window_closed = 1;
              DestroyWindow(hwnd);
@@ -3628,7 +4090,7 @@ index 0ecca8e..bba19ff 100644
                        cd.PlacedFootprint.Footprint.Depth    = 1;
                        cd.PlacedFootprint.Footprint.RowPitch = s_d3d.readback_pitch;
                        cs.pResource = s_screen_copy;
-@@ -3670,69 +4671,2222 @@ static u32 s_last_drawn_off  = 0;
+@@ -3670,66 +4671,2441 @@ static u32 s_last_drawn_off  = 0;
  
  void rsx_d3d12_composite_from_offscreen(u32 raw_off) { s_composite_src = raw_off; }
  
@@ -3646,18 +4108,38 @@ index 0ecca8e..bba19ff 100644
 +enum { OVL_RES, OVL_INTERP, OVL_VSYNC, OVL_FPS, OVL_LANG, OVL_SHAKE, OVL_CLOSE, OVL_ITEMS };
 +/* Row tops (guest pixels): "Display" rows, then "Game" rows, then Close. */
 +static const int k_ovl_row_y[OVL_ITEMS] = { 104, 144, 184, 224, 300, 340, 398 };
++#include <time.h>
++#include <wchar.h>
 +static struct {
-+    int open, sel, dirty, mode;   /* mode: 0 nothing drawn, 1 panel, 2 FPS box */
++    int open, sel, dirty, mode;   /* mode: 0 nothing drawn, 1 settings, 2 FPS box, 3 trophy toast, 4 trophy list */
 +    int ready, failed;
 +    int res_scale, interp, vsync, show_fps, lang, lang0, shake;
++    int tro, tro_top;             /* F2 trophy list open, first row shown */
++    int toast_id; double toast_t0;
 +    ID3D12RootSignature* rs; ID3D12PipelineState* pso;
 +    ID3D12Resource* tex; ID3D12Resource* up; u32 w, h, pitch;
 +    D3D12_RESOURCE_STATES tex_st;
-+    HDC dc; HBITMAP bmp; u32* bits; HFONT font, title, sfont;
++    HDC dc; HBITMAP bmp; u32* bits; HFONT font, title, sfont, dfont;
 +    double fps, fps_t0; u32 fps_n; int fps_shown;
-+} s_ovl;
++} s_ovl = { .toast_id = -1 };
 +extern volatile int g_pad_keyboard_blocked;   /* cellPad.c */
 +extern volatile int g_pad_shake_bind;         /* cellPad.c: Sixaxis shake button */
++/* The trophy set (libs/network/sceNpTrophy.c) and the port's PNG decoder (trophy icons). */
++int ps3_trophy_count(void);
++const char* ps3_trophy_title(int lang);
++int ps3_trophy_get(int id, int lang, const char** name, const char** detail,
++                   int* grade, int* hidden, int* unlocked, u64* unix_time);
++const u8* ps3_trophy_icon(int id, u32* size);
++int ps3_trophy_toast_pop(void);
++int (*g_rsx_png_decode)(const u8* png, u32 size, u32 w, u32 h, u32* bgra) = NULL;
++#define TRO_W 900                 /* trophy list panel (guest pixels) */
++#define TRO_H 620
++#define TRO_ROWS 6
++#define TRO_ROW_H 76
++#define TOAST_W 460
++#define TOAST_H 92
++#define OVL_DIB_W TRO_W           /* the DIB holds the largest of the panels */
++#define OVL_DIB_H TRO_H
 +
 +static void ovl_settings_init(void)
  {
@@ -3685,7 +4167,16 @@ index 0ecca8e..bba19ff 100644
 -    { static int n = 0;
 -      if (PS3_LOG_FIRST(n, 3)) fprintf(stderr, "[COMPOSITE] RT 0x%08X %ux%u -> backbuffer%c",
 -                           want, cw, ch, 10); }
--
++    static int done = 0; if (done) return; done = 1;
++    s_ovl.res_scale = rsx_setting_int("res_scale", 1);
++    s_ovl.interp = rsx_setting_int("interp", 0);
++    s_ovl.lang = s_ovl.lang0 = rsx_setting_int("lang", 0);   /* port/main.cpp maps it to PS3_LANG at start */
++    s_ovl.vsync = rsx_setting_int("vsync", 1);
++    s_ovl.show_fps = rsx_setting_int("show_fps", 0);
++    s_ovl.shake = rsx_setting_int("shake", 1);   /* default L3 */
++    g_pad_shake_bind = s_ovl.shake;
++}
+ 
 -    D3D12_RESOURCE_BARRIER b[2] = {0};
 -    b[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 -    b[0].Transition.pResource   = r->res;
@@ -3697,29 +4188,24 @@ index 0ecca8e..bba19ff 100644
 -    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
 -    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
 -    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, b);
-+    static int done = 0; if (done) return; done = 1;
-+    s_ovl.res_scale = rsx_setting_int("res_scale", 1);
-+    s_ovl.interp = rsx_setting_int("interp", 0);
-+    s_ovl.lang = s_ovl.lang0 = rsx_setting_int("lang", 0);   /* port/main.cpp maps it to PS3_LANG at start */
-+    s_ovl.vsync = rsx_setting_int("vsync", 1);
-+    s_ovl.show_fps = rsx_setting_int("show_fps", 0);
-+    s_ovl.shake = rsx_setting_int("shake", 1);   /* default L3 */
-+    g_pad_shake_bind = s_ovl.shake;
-+}
- 
--    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
--    dl.pResource = s_d3d.render_targets[fi];
--    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl.SubresourceIndex = 0;
--    sl.pResource = r->res;
--    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl.SubresourceIndex = 0;
--    D3D12_BOX box = {0};
--    box.left = 0; box.top = 0; box.front = 0;
--    box.right = cw; box.bottom = ch; box.back = 1;
--    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, &box);
 +static void ovl_key(WPARAM vk)
 +{
 +    ovl_settings_init();
-+    if (vk == VK_F1) { s_ovl.open = !s_ovl.open; s_ovl.dirty = 1; }
++    if (vk == VK_F1) { s_ovl.open = !s_ovl.open; s_ovl.tro = 0; s_ovl.dirty = 1; }
++    else if (vk == VK_F2) { s_ovl.tro = !s_ovl.tro; s_ovl.open = 0; s_ovl.dirty = 1; }
++    else if (s_ovl.tro) {
++        const int n = ps3_trophy_count(), last = n > TRO_ROWS ? n - TRO_ROWS : 0;
++        if (vk == VK_ESCAPE) s_ovl.tro = 0;
++        else if (vk == VK_UP)    s_ovl.tro_top--;
++        else if (vk == VK_DOWN)  s_ovl.tro_top++;
++        else if (vk == VK_PRIOR) s_ovl.tro_top -= TRO_ROWS;
++        else if (vk == VK_NEXT)  s_ovl.tro_top += TRO_ROWS;
++        else if (vk == VK_HOME)  s_ovl.tro_top = 0;
++        else if (vk == VK_END)   s_ovl.tro_top = last;
++        if (s_ovl.tro_top > last) s_ovl.tro_top = last;
++        if (s_ovl.tro_top < 0) s_ovl.tro_top = 0;
++        s_ovl.dirty = 1;
++    }
 +    else if (!s_ovl.open) return;
 +    else if (vk == VK_ESCAPE) { s_ovl.open = 0; s_ovl.dirty = 1; }
 +    else if (vk == VK_UP)   { s_ovl.sel = (s_ovl.sel + OVL_ITEMS - 1) % OVL_ITEMS; s_ovl.dirty = 1; }
@@ -3739,21 +4225,25 @@ index 0ecca8e..bba19ff 100644
 +        }
 +        s_ovl.dirty = 1;
 +    }
-+    g_pad_keyboard_blocked = s_ovl.open;
++    g_pad_keyboard_blocked = s_ovl.open || s_ovl.tro;
 +}
-+static int ovl_is_open(void) { return s_ovl.open; }
++static int ovl_is_open(void) { return s_ovl.open || s_ovl.tro; }
  
--    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
--    b[0].Transition.StateAfter  = r->st;
--    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
--    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
--    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, b);
+-    D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
+-    dl.pResource = s_d3d.render_targets[fi];
+-    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dl.SubresourceIndex = 0;
+-    sl.pResource = r->res;
+-    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; sl.SubresourceIndex = 0;
+-    D3D12_BOX box = {0};
+-    box.left = 0; box.top = 0; box.front = 0;
+-    box.right = cw; box.bottom = ch; box.back = 1;
+-    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, &box);
 +static int ovl_create(void)
 +{
 +    if (s_ovl.ready) return 1;
 +    if (s_ovl.failed || !s_d3d.device || !s_d3d.srv_heap) return 0;
 +    s_ovl.failed = 1;                     /* until everything below succeeded */
-+    s_ovl.w = OVL_W * s_rs; s_ovl.h = OVL_H * s_rs;
++    s_ovl.w = OVL_DIB_W * s_rs; s_ovl.h = OVL_DIB_H * s_rs;
 +    /* GDI side: a top-down 32-bit DIB and two fonts. */
 +    BITMAPINFO bi = {0};
 +    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = (LONG)s_ovl.w;
@@ -3768,6 +4258,8 @@ index 0ecca8e..bba19ff 100644
 +    s_ovl.title = CreateFontW(-(int)(32 * s_rs), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
 +                              ANTIALIASED_QUALITY, 0, L"Segoe UI");
 +    s_ovl.sfont = CreateFontW(-(int)(19 * s_rs), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
++                              ANTIALIASED_QUALITY, 0, L"Segoe UI");
++    s_ovl.dfont = CreateFontW(-(int)(19 * s_rs), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
 +                              ANTIALIASED_QUALITY, 0, L"Segoe UI");
 +    /* D3D side: texture, upload buffer, SRV, root signature, PSO. */
 +    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -3846,73 +4338,153 @@ index 0ecca8e..bba19ff 100644
 +    if (FAILED(hr)) return 0;
 +    s_ovl.failed = 0; s_ovl.ready = 1;
 +    return 1;
- }
++}
  
+-    b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+-    b[0].Transition.StateAfter  = r->st;
+-    b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+-    b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
+-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, b);
 +/* Text at (x, y) guest pixels in the DIB, in colour c (0xRRGGBB). */
 +static void ovl_text(HFONT f, int x, int y, u32 c, const wchar_t* s)
 +{
 +    SelectObject(s_ovl.dc, f);
 +    SetTextColor(s_ovl.dc, RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
 +    TextOutW(s_ovl.dc, x * (int)s_rs, y * (int)s_rs, s, (int)wcslen(s));
+ }
+ 
++/* Text clipped to the box (x0, y0)-(x1, y1) guest pixels, ellipsis at the end; DT_RIGHT etc. in fl. */
++static void ovl_text_box(HFONT f, int x0, int y0, int x1, int y1, u32 c, const wchar_t* s, UINT fl)
++{
++    SelectObject(s_ovl.dc, f);
++    SetTextColor(s_ovl.dc, RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
++    RECT r = { x0 * (LONG)s_rs, y0 * (LONG)s_rs, x1 * (LONG)s_rs, y1 * (LONG)s_rs };
++    DrawTextW(s_ovl.dc, s, -1, &r, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX | fl);
 +}
  
 -static void guest_fb_present(u32 fi)
-+/* Redraw the DIB (panel, or the FPS box in its top-left corner), then
-+ * composite the GDI coverage over the panel colours. Returns the drawn size. */
-+static void ovl_render(u32* out_w, u32* out_h)
++/* The overlay speaks the game language setting; Auto = Windows' UI language.
++ * 0 English, 1 French, 2 German, 3 Spanish, 4 Italian (the languages PAIN ships). */
++static int ovl_lang(void)
  {
 -    static int inited = 0;
--    static u32 off, gw, gh, gpitch, up_pitch;
--    static ID3D12Resource* up = NULL;
--    if (!inited) {
++    int L = s_ovl.lang - 1;                               /* lang: 0 auto, 1 en .. 5 it */
++    if (L < 0) {
++        const LANGID li = PRIMARYLANGID(GetUserDefaultUILanguage());
++        L = li == LANG_FRENCH ? 1 : li == LANG_GERMAN ? 2 : li == LANG_SPANISH ? 3 : li == LANG_ITALIAN ? 4 : 0;
++    }
++    return L;
++}
++
++static void utf8w(const char* s, wchar_t* o, int cap)
++{
++    o[0] = 0;
++    if (s && !MultiByteToWideChar(CP_UTF8, 0, s, -1, o, cap)) o[0] = 0;
++    o[cap - 1] = 0;
++}
++
++/* Trophy icons, decoded once at the overlay's scale (premultiplied BGRA). */
++#define TRO_ICON 64
++#define TRO_ICON_SLOTS 128
++static u32* s_ticon[TRO_ICON_SLOTS];
++static u8 s_ticon_tried[TRO_ICON_SLOTS];
++static u32 s_ticon_px;
++static const u32* tro_icon(int id)
++{
++    const u32 px = TRO_ICON * s_rs;
++    if (id < 0 || id >= TRO_ICON_SLOTS || !g_rsx_png_decode) return NULL;
++    if (s_ticon_px != px) {
++        for (int i = 0; i < TRO_ICON_SLOTS; i++) { free(s_ticon[i]); s_ticon[i] = NULL; s_ticon_tried[i] = 0; }
++        s_ticon_px = px;
++    }
++    if (!s_ticon_tried[id]) {
++        s_ticon_tried[id] = 1;
++        u32 sz = 0; const u8* png = ps3_trophy_icon(id, &sz);
++        u32* b = png ? (u32*)malloc((size_t)px * px * 4) : NULL;
++        if (b && !g_rsx_png_decode(png, sz, px, px, b)) { free(b); b = NULL; }
++        s_ticon[id] = b;
++    }
++    return s_ticon[id];
++}
++/* Composite an icon (premultiplied) at (x, y) guest pixels over the finished DIB; grey + dim if locked. */
++static void ovl_icon(int id, int x, int y, int locked)
++{
++    const u32* ic = tro_icon(id);
++    const u32 px = TRO_ICON * s_rs;
++    if (!ic) return;
++    for (u32 j = 0; j < px; j++) {
++        const u32 yy = (u32)y * s_rs + j; if (yy >= s_ovl.h) break;
++        u32* row = s_ovl.bits + (size_t)yy * s_ovl.w;
++        for (u32 i = 0; i < px; i++) {
++            const u32 xx = (u32)x * s_rs + i; if (xx >= s_ovl.w) break;
++            const u32 p = ic[(size_t)j * px + i], a = p >> 24;
++            u32 r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
++            if (locked) { const u32 l = (r * 77 + g * 151 + b * 28) >> 8; r = g = b = l * 2 / 5; }
++            const u32 d = row[xx], ia = 255 - a;
++            const u32 dr = ((d >> 16) & 255) * ia / 255 + r, dg = ((d >> 8) & 255) * ia / 255 + g,
++                      db = (d & 255) * ia / 255 + b, da = (d >> 24) * ia / 255 + a;
++            row[xx] = (da > 255 ? 255 : da) << 24 | (dr > 255 ? 255 : dr) << 16 | (dg > 255 ? 255 : dg) << 8 | (db > 255 ? 255 : db);
++        }
++    }
++}
++
++static const wchar_t* k_grade[5][5] = {   /* [lang][grade 1 P, 2 G, 3 S, 4 B] */
++    { L"", L"Platinum", L"Gold", L"Silver", L"Bronze" }, { L"", L"Platine", L"Or", L"Argent", L"Bronze" },
++    { L"", L"Platin", L"Gold", L"Silber", L"Bronze" }, { L"", L"Platino", L"Oro", L"Plata", L"Bronce" },
++    { L"", L"Platino", L"Oro", L"Argento", L"Bronzo" } };
++static const u32 k_grade_rgb[5] = { 0xB0A898, 0xB8DCF4, 0xF2C440, 0xD0D2DA, 0xD8915A };
++
++/* Redraw the DIB (settings panel, trophy list, trophy toast, or the FPS box), then
++ * composite the GDI coverage over the panel colours. Returns the drawn size. */
++static void ovl_render(u32* out_w, u32* out_h)
++{
 +    const u32 S = s_rs;
 +    memset(s_ovl.bits, 0, (size_t)s_ovl.w * s_ovl.h * 4);
 +    SetBkMode(s_ovl.dc, TRANSPARENT);
 +    u32 w = s_ovl.w, h = s_ovl.h;
 +    int band0 = -1, band1 = -1;
++    int panel = 0, hdr = 62 * (int)S, ftr = 46 * (int)S, R = 18 * (int)S;
++    int bar0 = 0, bar1 = 0, barx0 = 0, barx1 = 0, barfill = 0;           /* trophy progress bar */
++    int sep_n = 0, sep_y[TRO_ROWS];                                        /* row separators */
++    int icons_n = 0, icon_id[TRO_ROWS + 1], icon_x[TRO_ROWS + 1], icon_y[TRO_ROWS + 1], icon_lk[TRO_ROWS + 1];
++    const int L = ovl_lang();
 +    if (s_ovl.open) {
-+        /* The overlay speaks the game language setting; Auto = Windows' UI language.
-+         * Tables: English, French, German, Spanish, Italian (the languages PAIN ships). */
-+        int L = s_ovl.lang - 1;                               /* lang: 0 auto, 1 en .. 5 it */
-+        if (L < 0) {
-+            const LANGID li = PRIMARYLANGID(GetUserDefaultUILanguage());
-+            L = li == LANG_FRENCH ? 1 : li == LANG_GERMAN ? 2 : li == LANG_SPANISH ? 3 : li == LANG_ITALIAN ? 4 : 0;
-+        }
++        panel = 1; w = OVL_W * S; h = OVL_H * S;
 +        static const wchar_t* names[5][OVL_ITEMS] = {
 +            { L"Internal resolution", L"60 FPS interpolation", L"Vertical sync", L"Show FPS", L"Game language", L"Shake (flaming Ooch)", L"Close" },
-+            { L"R\u00e9solution interne", L"Interpolation 60 FPS", L"Synchro verticale", L"Afficher les FPS", L"Langue du jeu", L"Secousse (Ooch en flamme)", L"Fermer" },
-+            { L"Interne Aufl\u00f6sung", L"60-FPS-Interpolation", L"V-Sync", L"FPS anzeigen", L"Spielsprache", L"Sch\u00fctteln (Ooch in Flammen)", L"Schlie\u00dfen" },
-+            { L"Resoluci\u00f3n interna", L"Interpolaci\u00f3n 60 FPS", L"Sincronizaci\u00f3n vertical", L"Mostrar FPS", L"Idioma del juego", L"Agitar (Ooch en llamas)", L"Cerrar" },
++            { L"Résolution interne", L"Interpolation 60 FPS", L"Synchro verticale", L"Afficher les FPS", L"Langue du jeu", L"Secousse (Ooch en flamme)", L"Fermer" },
++            { L"Interne Auflösung", L"60-FPS-Interpolation", L"V-Sync", L"FPS anzeigen", L"Spielsprache", L"Schütteln (Ooch in Flammen)", L"Schließen" },
++            { L"Resolución interna", L"Interpolación 60 FPS", L"Sincronización vertical", L"Mostrar FPS", L"Idioma del juego", L"Agitar (Ooch en llamas)", L"Cerrar" },
 +            { L"Risoluzione interna", L"Interpolazione 60 FPS", L"Sincronizzazione verticale", L"Mostra FPS", L"Lingua del gioco", L"Scuoti (Ooch in fiamme)", L"Chiudi" } };
 +        static const wchar_t* sect[5][2] = { { L"DISPLAY", L"GAME" }, { L"AFFICHAGE", L"JEU" }, { L"ANZEIGE", L"SPIEL" },
 +            { L"PANTALLA", L"JUEGO" }, { L"SCHERMO", L"GIOCO" } };
-+        static const wchar_t* offw[5] = { L"Off", L"D\u00e9sactiv\u00e9", L"Aus", L"Desactivado", L"Disattivato" };
++        static const wchar_t* offw[5] = { L"Off", L"Désactivé", L"Aus", L"Desactivado", L"Disattivato" };
 +        static const wchar_t* keyE[5] = { L"Key E", L"Touche E", L"Taste E", L"Tecla E", L"Tasto E" };
 +        static const wchar_t* shakeb[6] = { NULL, L"L3", L"R3", L"Select", L"L1 + R1", NULL };
-+        static const wchar_t* title[5] = { L"REPAIN \u2014 Settings", L"REPAIN \u2014 R\u00e9glages",
-+            L"REPAIN \u2014 Einstellungen", L"REPAIN \u2014 Ajustes", L"REPAIN \u2014 Impostazioni" };
-+        static const wchar_t* yes[5] = { L"Yes", L"Oui", L"Ja", L"S\u00ed", L"S\u00ec" };
++        static const wchar_t* title[5] = { L"REPAIN — Settings", L"REPAIN — Réglages",
++            L"REPAIN — Einstellungen", L"REPAIN — Ajustes", L"REPAIN — Impostazioni" };
++        static const wchar_t* yes[5] = { L"Yes", L"Oui", L"Ja", L"Sí", L"Sì" };
 +        static const wchar_t* no[5]  = { L"No", L"Non", L"Nein", L"No", L"No" };
-+        static const wchar_t* later[5] = { L"   \u2022 on restart", L"   \u2022 au red\u00e9marrage",
-+            L"   \u2022 beim Neustart", L"   \u2022 al reiniciar", L"   \u2022 al riavvio" };
-+        static const wchar_t* autol[5] = { L"Auto (system)", L"Auto (syst\u00e8me)", L"Auto (System)",
++        static const wchar_t* later[5] = { L"   • on restart", L"   • au redémarrage",
++            L"   • beim Neustart", L"   • al reiniciar", L"   • al riavvio" };
++        static const wchar_t* autol[5] = { L"Auto (system)", L"Auto (système)", L"Auto (System)",
 +            L"Auto (sistema)", L"Auto (sistema)" };
 +        static const wchar_t* hint[5] = {
-+            L"\u2191\u2193 select   \u2190\u2192 change   F1 / Esc close",
-+            L"\u2191\u2193 choisir   \u2190\u2192 modifier   F1 / \u00c9chap fermer",
-+            L"\u2191\u2193 w\u00e4hlen   \u2190\u2192 \u00e4ndern   F1 / Esc schlie\u00dfen",
-+            L"\u2191\u2193 elegir   \u2190\u2192 cambiar   F1 / Esc cerrar",
-+            L"\u2191\u2193 scegli   \u2190\u2192 cambia   F1 / Esc chiudi" };
-+        static const wchar_t* langs[6] = { NULL, L"English", L"Fran\u00e7ais", L"Deutsch", L"Espa\u00f1ol", L"Italiano" };
++            L"↑↓ select   ←→ change   F1 / Esc close   F2 trophies",
++            L"↑↓ choisir   ←→ modifier   F1 / Échap fermer   F2 trophées",
++            L"↑↓ wählen   ←→ ändern   F1 / Esc schließen   F2 Trophäen",
++            L"↑↓ elegir   ←→ cambiar   F1 / Esc cerrar   F2 trofeos",
++            L"↑↓ scegli   ←→ cambia   F1 / Esc chiudi   F2 trofei" };
++        static const wchar_t* langs[6] = { NULL, L"English", L"Français", L"Deutsch", L"Español", L"Italiano" };
 +        wchar_t val[OVL_ITEMS][80];
-+        swprintf(val[OVL_RES], 80, L"\u25c0  x%d (%dx%d)  \u25b6%s", s_ovl.res_scale,
++        swprintf(val[OVL_RES], 80, L"◀  x%d (%dx%d)  ▶%s", s_ovl.res_scale,
 +                 1280 * s_ovl.res_scale, 720 * s_ovl.res_scale, (u32)s_ovl.res_scale != s_rs ? later[L] : L"");
-+        swprintf(val[OVL_LANG], 80, L"\u25c0  %s  \u25b6%s", s_ovl.lang ? langs[s_ovl.lang] : autol[L],
++        swprintf(val[OVL_LANG], 80, L"◀  %s  ▶%s", s_ovl.lang ? langs[s_ovl.lang] : autol[L],
 +                 s_ovl.lang != s_ovl.lang0 ? later[L] : L"");
-+        swprintf(val[OVL_INTERP], 80, L"\u25c0  %s  \u25b6", s_ovl.interp ? yes[L] : no[L]);
-+        swprintf(val[OVL_VSYNC], 80, L"\u25c0  %s  \u25b6", s_ovl.vsync ? yes[L] : no[L]);
-+        swprintf(val[OVL_FPS], 80, L"\u25c0  %s  \u25b6", s_ovl.show_fps ? yes[L] : no[L]);
-+        swprintf(val[OVL_SHAKE], 80, L"\u25c0  %s  \u25b6",
++        swprintf(val[OVL_INTERP], 80, L"◀  %s  ▶", s_ovl.interp ? yes[L] : no[L]);
++        swprintf(val[OVL_VSYNC], 80, L"◀  %s  ▶", s_ovl.vsync ? yes[L] : no[L]);
++        swprintf(val[OVL_FPS], 80, L"◀  %s  ▶", s_ovl.show_fps ? yes[L] : no[L]);
++        swprintf(val[OVL_SHAKE], 80, L"◀  %s  ▶",
 +                 s_ovl.shake == 0 ? offw[L] : s_ovl.shake == 5 ? keyE[L] : shakeb[s_ovl.shake]);
 +        val[OVL_CLOSE][0] = 0;
 +        ovl_text(s_ovl.title, 32, 14, 0xFFFFFF, title[L]);
@@ -3925,6 +4497,88 @@ index 0ecca8e..bba19ff 100644
 +            ovl_text(s_ovl.font, 410, y, i == s_ovl.sel ? 0xFFD070 : 0xB0A898, val[i]);
 +        }
 +        ovl_text(s_ovl.sfont, 32, OVL_H - 34, 0x9A9088, hint[L]);
++    } else if (s_ovl.tro) {
++        panel = 1; w = TRO_W * S; h = TRO_H * S;
++        static const wchar_t* ttl[5] = { L"Trophies", L"Trophées", L"Trophäen", L"Trofeos", L"Trofei" };
++        static const wchar_t* locked[5] = { L"Locked", L"Verrouillé", L"Gesperrt", L"Bloqueado", L"Bloccato" };
++        static const wchar_t* hidden[5] = { L"Hidden trophy", L"Trophée caché", L"Versteckte Trophäe",
++            L"Trofeo oculto", L"Trofeo nascosto" };
++        static const wchar_t* none[5] = { L"No trophy set loaded yet: start the game first.",
++            L"Aucun trophée chargé pour l'instant : lance d'abord le jeu.",
++            L"Noch keine Trophäen geladen: zuerst das Spiel starten.",
++            L"Aún no hay trofeos cargados: inicia el juego primero.",
++            L"Nessun trofeo caricato: avvia prima il gioco." };
++        static const wchar_t* hint[5] = {
++            L"↑↓ scroll   PgUp/PgDn page   F2 / Esc close",
++            L"↑↓ défiler   Pg.préc/Pg.suiv page   F2 / Échap fermer",
++            L"↑↓ blättern   Bild↑/Bild↓ Seite   F2 / Esc schließen",
++            L"↑↓ desplazar   RePag/AvPag página   F2 / Esc cerrar",
++            L"↑↓ scorri   PagSu/PagGiù pagina   F2 / Esc chiudi" };
++        const int n = ps3_trophy_count();
++        int got = 0, cnt[5] = {0}, gotg[5] = {0};
++        for (int i = 0; i < n; i++) {
++            int g = 4, u = 0; ps3_trophy_get(i, L, NULL, NULL, &g, NULL, &u, NULL);
++            if (g < 1 || g > 4) g = 4;
++            cnt[g]++; if (u) { got++; gotg[g]++; }
++        }
++        wchar_t t[160], gname[128];
++        utf8w(n ? ps3_trophy_title(L) : "", gname, 128);
++        swprintf(t, 160, L"%s%s%s", ttl[L], gname[0] ? L" — " : L"", gname);
++        ovl_text(s_ovl.title, 32, 14, 0xFFFFFF, t);
++        if (n) {
++            swprintf(t, 160, L"%d / %d   %d %%", got, n, got * 100 / n);
++            ovl_text_box(s_ovl.font, 500, 18, TRO_W - 32, 56, 0xFFFFFF, t, DT_RIGHT);
++            /* grade counts: P G S B, got / total */
++            int x = 40;
++            for (int g = 1; g <= 4; g++) {
++                if (!cnt[g]) continue;
++                swprintf(t, 160, L"%s %d/%d", k_grade[L][g], gotg[g], cnt[g]);
++                ovl_text(s_ovl.sfont, x, 74, k_grade_rgb[g], t);
++                x += 150;
++            }
++            bar0 = 100 * (int)S; bar1 = 106 * (int)S; barx0 = 32 * (int)S; barx1 = (TRO_W - 32) * (int)S;
++            barfill = barx0 + (barx1 - barx0) * got / n;
++            for (int r = 0; r < TRO_ROWS && s_ovl.tro_top + r < n; r++) {
++                const int id = s_ovl.tro_top + r, y = 118 + r * TRO_ROW_H;
++                const char *nm = NULL, *dt = NULL; int g = 4, hid = 0, u = 0; u64 when = 0;
++                ps3_trophy_get(id, L, &nm, &dt, &g, &hid, &u, &when);
++                if (g < 1 || g > 4) g = 4;
++                wchar_t wn[160], wd[600];
++                utf8w(nm, wn, 160); utf8w(dt, wd, 600);
++                if (hid && !u) { wcscpy(wn, hidden[L]); wcscpy(wd, L"???"); }
++                icon_id[icons_n] = id; icon_x[icons_n] = 36; icon_y[icons_n] = y + 4; icon_lk[icons_n] = !u; icons_n++;
++                /* name | unlock date (or "Locked") | grade, then the description on the second line */
++                ovl_text_box(s_ovl.font, 116, y + 4, TRO_W - 340, y + 38, u ? 0xFFFFFF : 0xA8A098, wn, 0);
++                if (u && when) {
++                    const time_t tt = (time_t)when; struct tm lt; localtime_s(&lt, &tt);
++                    wcsftime(t, 160, L == 0 ? L"%Y-%m-%d %H:%M" : L"%d/%m/%Y %H:%M", &lt);
++                } else wcscpy(t, u ? L"" : locked[L]);
++                ovl_text_box(s_ovl.sfont, TRO_W - 330, y + 9, TRO_W - 140, y + 35, u ? 0x9A9088 : 0x7A746C, t, DT_RIGHT);
++                ovl_text_box(s_ovl.sfont, TRO_W - 135, y + 9, TRO_W - 32, y + 35, u ? k_grade_rgb[g] : 0x8A847C,
++                             k_grade[L][g], DT_RIGHT);
++                ovl_text_box(s_ovl.dfont, 116, y + 38, TRO_W - 32, y + 66, u ? 0xD8D0C8 : 0x8A847C, wd, 0);
++                if (r + 1 < TRO_ROWS && id + 1 < n) sep_y[sep_n++] = (y + TRO_ROW_H - 3) * (int)S;
++            }
++            if (n > TRO_ROWS) {
++                swprintf(t, 160, L"%d–%d / %d", s_ovl.tro_top + 1,
++                         s_ovl.tro_top + TRO_ROWS < n ? s_ovl.tro_top + TRO_ROWS : n, n);
++                ovl_text_box(s_ovl.sfont, 500, TRO_H - 34, TRO_W - 32, TRO_H - 8, 0x9A9088, t, DT_RIGHT);
++            }
++        } else
++            ovl_text(s_ovl.font, 40, 140, 0xD8D0C8, none[L]);
++        ovl_text(s_ovl.sfont, 32, TRO_H - 34, 0x9A9088, hint[L]);
++    } else if (s_ovl.toast_id >= 0) {
++        panel = 1; w = TOAST_W * S; h = TOAST_H * S; hdr = 0; ftr = 0; R = 14 * (int)S;
++        static const wchar_t* got[5] = { L"Trophy unlocked", L"Trophée obtenu", L"Trophäe erhalten",
++            L"Trofeo obtenido", L"Trofeo ottenuto" };
++        const char* nm = NULL; int g = 4;
++        ps3_trophy_get(s_ovl.toast_id, L, &nm, NULL, &g, NULL, NULL, NULL);
++        if (g < 1 || g > 4) g = 4;
++        wchar_t wn[160]; utf8w(nm, wn, 160);
++        icon_id[icons_n] = s_ovl.toast_id; icon_x[icons_n] = 14; icon_y[icons_n] = 14; icon_lk[icons_n] = 0; icons_n++;
++        ovl_text_box(s_ovl.sfont, 94, 14, TOAST_W - 16, 40, 0xF0A040, got[L], 0);
++        ovl_text_box(s_ovl.sfont, 94, 14, TOAST_W - 18, 40, k_grade_rgb[g], k_grade[L][g], DT_RIGHT);
++        ovl_text_box(s_ovl.font, 94, 44, TOAST_W - 16, 80, 0xFFFFFF, wn, 0);
 +    } else {
 +        w = 150 * S; h = 40 * S;
 +        wchar_t t[32]; swprintf(t, 32, L"%.1f FPS", s_ovl.fps);
@@ -3932,17 +4586,18 @@ index 0ecca8e..bba19ff 100644
 +    }
 +    GdiFlush();
 +    /* GDI wrote coloured text on black: coverage = max channel, premultiplied colour. */
-+    const int R = 18 * (int)S, hdr = 62 * (int)S, ftr = 46 * (int)S;   /* corner radius, header, footer */
 +    const int pr = 10 * (int)S;                                            /* selected-row pill radius */
 +    for (u32 y = 0; y < h; y++) {
 +        u32* row = s_ovl.bits + (size_t)y * s_ovl.w;
 +        const int band = (int)y >= band0 && (int)y < band1;
++        int sep = 0;
++        for (int k = 0; k < sep_n; k++) if ((int)y >= sep_y[k] && (int)y < sep_y[k] + (int)S) sep = 1;
 +        for (u32 x = 0; x < w; x++) {
 +            const u32 p = row[x];
 +            u32 r = (p >> 16) & 255, g = (p >> 8) & 255, bl = p & 255;
 +            u32 cov = r > g ? r : g; if (bl > cov) cov = bl;
 +            u32 br = 18, bg = 18, bb = 24, ba = 220;                      /* FPS box */
-+            if (s_ovl.open) {
++            if (panel) {
 +                /* rounded panel: transparent outside the corner arcs */
 +                const int cx = (int)x < R ? R - (int)x : (int)x >= (int)w - R ? (int)x - ((int)w - R - 1) : 0;
 +                const int cy = (int)y < R ? R - (int)y : (int)y >= (int)h - R ? (int)y - ((int)h - R - 1) : 0;
@@ -3955,8 +4610,8 @@ index 0ecca8e..bba19ff 100644
 +                br = 40 - t / 12; bg = 28 - t / 18; bb = 22 - t / 24; ba = 236;       /* warm dark gradient */
 +                if ((int)y < hdr) { const u32 k = (u32)y * 255 / (u32)hdr;           /* PAIN orange header */
 +                    br = 236 - k / 5; bg = 124 - k / 4; bb = 24; ba = 250; }
-+                else if ((int)y < hdr + 2 * (int)S) { br = 255; bg = 196; bb = 80; ba = 255; }
-+                if ((int)y >= (int)h - ftr) { br = 16; bg = 12; bb = 10; ba = 242; }
++                else if (hdr && (int)y < hdr + 2 * (int)S) { br = 255; bg = 196; bb = 80; ba = 255; }
++                if (ftr && (int)y >= (int)h - ftr) { br = 16; bg = 12; bb = 10; ba = 242; }
 +                if (band && (int)x >= 24 * (int)S && (int)x < (int)w - 24 * (int)S) {   /* selected row pill */
 +                    const int l = 24 * (int)S + pr, rr = (int)w - 24 * (int)S - pr - 1;
 +                    const int bx = (int)x < l ? l - (int)x : (int)x > rr ? (int)x - rr : 0;
@@ -3967,6 +4622,11 @@ index 0ecca8e..bba19ff 100644
 +                        if ((int)x < 30 * (int)S) { br = 255; bg = 176; bb = 44; }       /* accent bar */
 +                    }
 +                }
++                if (bar1 && (int)y >= bar0 && (int)y < bar1 && (int)x >= barx0 && (int)x < barx1) {
++                    if ((int)x < barfill) { br = 255; bg = 168; bb = 40; } else { br = 70; bg = 56; bb = 48; }
++                    ba = 255;
++                }
++                if (sep && (int)x >= 32 * (int)S && (int)x < (int)w - 32 * (int)S) { br = 70; bg = 54; bb = 44; }
 +                if (rim) { br = 210; bg = 116; bb = 32; ba = 255; }
 +            }
 +            const u32 ia = 255 - cov;
@@ -3976,6 +4636,7 @@ index 0ecca8e..bba19ff 100644
 +            row[x] = (a << 24) | (r << 16) | (g << 8) | bl;
 +        }
 +    }
++    for (int k = 0; k < icons_n; k++) ovl_icon(icon_id[k], icon_x[k], icon_y[k], icon_lk[k]);
 +    *out_w = w; *out_h = h;
 +}
 +
@@ -3984,15 +4645,32 @@ index 0ecca8e..bba19ff 100644
 +{
 +    ovl_settings_init();
 +    /* FPS over half-second windows. */
-+    { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
-+      const double now = (double)c.QuadPart / (double)f.QuadPart;
-+      s_ovl.fps_n++;
++    LARGE_INTEGER qf, qc; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&qc);
++    const double now = (double)qc.QuadPart / (double)qf.QuadPart;
++    { s_ovl.fps_n++;
 +      if (now - s_ovl.fps_t0 >= 0.5) {
 +          s_ovl.fps = s_ovl.fps_t0 > 0 ? s_ovl.fps_n / (now - s_ovl.fps_t0) : 0;
 +          s_ovl.fps_t0 = now; s_ovl.fps_n = 0;
 +          if (!s_ovl.open && s_ovl.show_fps) s_ovl.dirty = 1;
 +      } }
-+    const int want = s_ovl.open ? 1 : s_ovl.show_fps ? 2 : 0;
++    /* Trophy notifications (sceNpTrophyUnlockTrophy): one at a time, 5 s each, top right,
++     * held back while a panel is open. */
++    { /* TROPHY_TOAST_TEST=<id>:<s>: show that trophy's notification <s> seconds in (no unlock) */
++      static int tt_id = -2; static double tt_at, tt_t0;
++      if (tt_id == -2) {
++          const char* e = getenv("TROPHY_TOAST_TEST"); tt_id = -1;
++          if (e && *e) { const char* c = strchr(e, ':'); tt_id = atoi(e); tt_at = c ? atof(c + 1) : 30.0; tt_t0 = now; }
++      }
++      if (tt_id >= 0 && now - tt_t0 >= tt_at && ps3_trophy_count() > tt_id && !s_ovl.open && !s_ovl.tro) {
++          s_ovl.toast_id = tt_id; s_ovl.toast_t0 = now; s_ovl.dirty = 1; tt_id = -1; } }
++    if (!s_ovl.open && !s_ovl.tro) {
++        if (s_ovl.toast_id >= 0 && now - s_ovl.toast_t0 > 5.0) { s_ovl.toast_id = -1; s_ovl.dirty = 1; }
++        if (s_ovl.toast_id < 0) {
++            const int t = ps3_trophy_toast_pop();
++            if (t >= 0) { s_ovl.toast_id = t; s_ovl.toast_t0 = now; s_ovl.dirty = 1; }
++        }
++    }
++    const int want = s_ovl.open ? 1 : s_ovl.tro ? 4 : s_ovl.toast_id >= 0 ? 3 : s_ovl.show_fps ? 2 : 0;
 +    if (!want) { s_ovl.mode = 0; return; }
 +    if (!ovl_create()) return;
 +    static u32 dw = 0, dh = 0;
@@ -4024,7 +4702,9 @@ index 0ecca8e..bba19ff 100644
 +    }
 +    /* Panel centred; FPS box top-left. NDC from guest pixels (1280x720 logical). */
 +    const float gw = (float)dw / s_rs, gh = (float)dh / s_rs;
-+    const float x0 = want == 1 ? (1280.f - gw) / 2 : 12.f, y0 = want == 1 ? (720.f - gh) / 2 : 12.f;
++    /* Panels centred; trophy toast top right; FPS box top left. */
++    const float x0 = want == 1 || want == 4 ? (1280.f - gw) / 2 : want == 3 ? 1280.f - gw - 24.f : 12.f;
++    const float y0 = want == 1 || want == 4 ? (720.f - gh) / 2 : want == 3 ? 24.f : 12.f;
 +    float k[8] = { x0 / 640.f - 1.f, 1.f - y0 / 360.f, (x0 + gw) / 640.f - 1.f, 1.f - (y0 + gh) / 360.f,
 +                   0.f, 0.f, (float)dw / s_ovl.w, (float)dh / s_ovl.h };
 +    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
@@ -5901,13 +6581,10 @@ index 0ecca8e..bba19ff 100644
 +static void guest_fb_present(u32 fi)
 +{
 +    static int inited = 0;
-+    static u32 off, gw, gh, gpitch, up_pitch;
-+    static ID3D12Resource* up = NULL;
-+    if (!inited) {
-         inited = 1;
-         const char* e = getenv("GCM_GUEST_FB");
-         unsigned a = 0, b = 0, c = 0, d = 0;
-@@ -3798,7 +6952,7 @@ static void guest_fb_present(u32 fi)
+     static u32 off, gw, gh, gpitch, up_pitch;
+     static ID3D12Resource* up = NULL;
+     if (!inited) {
+@@ -3798,7 +7174,7 @@ static void guest_fb_present(u32 fi)
  }
  
  
@@ -5916,7 +6593,7 @@ index 0ecca8e..bba19ff 100644
  {
      double _rf0 = perf_on() ? perf_now() : 0.0;
      u32 fi = s_d3d.frame_index;
-@@ -3809,7 +6963,9 @@ static void render_frame(void)
+@@ -3809,7 +7185,9 @@ static void render_frame(void)
       * (gcm/cube: triangles mixing stale and new vertices -> missing/sliver
       * polygons). These workloads are a few draws/frame, so full serialisation
       * costs little. */
@@ -5927,7 +6604,7 @@ index 0ecca8e..bba19ff 100644
  
      /* Compile the real vertex program once its microcode is captured, and keep
       * the constant bank uploaded for the VS. */
-@@ -3820,20 +6976,19 @@ static void render_frame(void)
+@@ -3820,20 +7198,19 @@ static void render_frame(void)
       * pipeline -- and then every is_vp draw record was silently dropped: draws
       * recorded, constants uploaded, per-draw VS compiled and cached, and not one
       * of them submitted. While !vp_ready there is nothing to be stale against,
@@ -5953,7 +6630,7 @@ index 0ecca8e..bba19ff 100644
          rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
          rd.SampleDesc.Count = 1;
          rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-@@ -3846,6 +7001,13 @@ static void render_frame(void)
+@@ -3846,6 +7223,13 @@ static void render_frame(void)
      /* Reset command allocator and list */
      s_d3d.cmd_allocators[fi]->lpVtbl->Reset(s_d3d.cmd_allocators[fi]);
      s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_d3d.cmd_allocators[fi], NULL);
@@ -5967,7 +6644,7 @@ index 0ecca8e..bba19ff 100644
  
      /* Upload the bound font atlas into an R8_UNORM texture and create its SRV.
       * The atlas is a linear 8-bit coverage map, so a straight row copy (no
-@@ -3855,9 +7017,10 @@ static void render_frame(void)
+@@ -3855,9 +7239,10 @@ static void render_frame(void)
       * added after frame 1 sampling stale texels -> torn text. The backend is
       * synchronous (wait_for_gpu each frame), so recreating the resource per
       * dirty frame is safe. */
@@ -5980,7 +6657,7 @@ index 0ecca8e..bba19ff 100644
          u32 pitch = (w + 255) & ~255u;   /* D3D12 requires 256-byte row pitch */
  
          if (s_d3d.tex_resource) { s_d3d.tex_resource->lpVtbl->Release(s_d3d.tex_resource); s_d3d.tex_resource = NULL; }
-@@ -3889,7 +7052,7 @@ static void render_frame(void)
+@@ -3889,7 +7274,7 @@ static void render_frame(void)
              void* mapped = NULL;
              D3D12_RANGE nr = {0, 0};
              if (SUCCEEDED(s_d3d.tex_upload->lpVtbl->Map(s_d3d.tex_upload, 0, &nr, &mapped)) && mapped) {
@@ -5989,7 +6666,7 @@ index 0ecca8e..bba19ff 100644
                  for (u32 y = 0; y < h; y++)
                      memcpy((u8*)mapped + (u64)y * pitch, srcbase + (u64)y * w, w);
                  s_d3d.tex_upload->lpVtbl->Unmap(s_d3d.tex_upload, 0, NULL);
-@@ -3925,8 +7088,7 @@ static void render_frame(void)
+@@ -3925,8 +7310,7 @@ static void render_frame(void)
                  s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &sh);
                  s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_d3d.tex_resource, &sv, sh);
  
@@ -5999,7 +6676,7 @@ index 0ecca8e..bba19ff 100644
                  { static int _au = 0; if (PS3_LOG_FIRST(_au, 3))
                      printf("[D3D12] atlas uploaded (%ux%u R8) -> textured\n", w, h); }
              }
-@@ -3936,10 +7098,10 @@ static void render_frame(void)
+@@ -3936,10 +7320,10 @@ static void render_frame(void)
      /* Frames with no ops (init/boot presents) don't count against the cap --
       * PNG-decode-heavy titles burn hundreds of empty presents before the first
       * real draw. */
@@ -6014,7 +6691,7 @@ index 0ecca8e..bba19ff 100644
              fprintf(stderr, "[RTT]  op%02u %s rt=0x%X mrt=0x%X/0x%X/0x%X t0=0x%X fp=0x%X n=%u cmask=%X vp=%u,%u %ux%u blend=%d\n",
                  _d, r->is_clear?"CLR ":(r->is_vp?"draw":"leg "), r->rt_off,
                  r->rt_mrt[0], r->rt_mrt[1], r->rt_mrt[2],
-@@ -3952,10 +7114,10 @@ static void render_frame(void)
+@@ -3952,10 +7336,10 @@ static void render_frame(void)
       * ops, retargets pass N to the backbuffer). */
      { const char* rp = getenv("RTT_PASS");
        if (rp) {
@@ -6028,7 +6705,7 @@ index 0ecca8e..bba19ff 100644
              if (r->is_clear || !r->is_vp) continue;
              if (seen == keep) {
                  /* Alone: retarget op N to the backbuffer. With RTT_VIEWRT:
-@@ -3968,15 +7130,15 @@ static void render_frame(void)
+@@ -3968,15 +7352,15 @@ static void render_frame(void)
              seen++;
          }
          if (viewrt) {
@@ -6048,7 +6725,7 @@ index 0ecca8e..bba19ff 100644
        } }
  
      /* DRAW_LIMIT=<N>: keep only the first N recorded ops this frame. The duck's
-@@ -3985,7 +7147,7 @@ static void render_frame(void)
+@@ -3985,7 +7369,7 @@ static void render_frame(void)
       * painted over them". Diagnostic only. */
      { static int lim = -1;
        if (lim < 0) { const char* e = getenv("DRAW_LIMIT"); lim = e ? atoi(e) : 0; }
@@ -6057,7 +6734,7 @@ index 0ecca8e..bba19ff 100644
  
      /* DRAW_SKIP_TEX=<hex raw offset>: drop every op binding that texture on
       * unit 0. The ducks sit behind the water's slab geometry, so removing the
-@@ -3995,12 +7157,12 @@ static void render_frame(void)
+@@ -3995,12 +7379,12 @@ static void render_frame(void)
        want = draw_filter_tex(sk);
        if (want) {
          u32 keep = 0;
@@ -6074,7 +6751,7 @@ index 0ecca8e..bba19ff 100644
        } }
  
      /* DRAW_KEEP_TEX=<hex raw offset>: the inverse -- keep only the ops binding
-@@ -4032,15 +7194,15 @@ static void render_frame(void)
+@@ -4032,15 +7416,15 @@ static void render_frame(void)
          static D3D12DrawRecord kept[MAX_DRAWS];
          u32 nk = 0;
          if (!noclr)
@@ -6098,7 +6775,7 @@ index 0ecca8e..bba19ff 100644
        } }
  
      /* DRAW_LAST_TEX=<hex raw offset>: move the ops binding that texture to the
-@@ -4051,28 +7213,28 @@ static void render_frame(void)
+@@ -4051,28 +7435,28 @@ static void render_frame(void)
      { static const char* lt = (const char*)1; static u32 want = 0;
        if (lt == (const char*)1) lt = getenv("DRAW_LAST_TEX");
        want = draw_filter_tex(lt);
@@ -6136,7 +6813,7 @@ index 0ecca8e..bba19ff 100644
          if (dr->is_vp && dr->rt_off)
              off_rt_get(dr->rt_off, dr->rt_w, dr->rt_h, dr->rt_fmt);
          for (int _m = 0; _m < 3; _m++)
-@@ -4087,8 +7249,19 @@ static void render_frame(void)
+@@ -4087,8 +7471,19 @@ static void render_frame(void)
       * (tex_slot 1000+idx) -- no guest-memory upload. */
      double _pre0 = perf_on() ? perf_now() : 0.0;
      for (int _i = 0; _i < VP_TEX_SLOTS; _i++) s_d3d.vp_tex[_i].used = 0;
@@ -6158,7 +6835,7 @@ index 0ecca8e..bba19ff 100644
          if (!dr->is_vp || dr->is_clear) continue;
          /* Debug: RTT_VIEWRT=<hex raw offset> makes display draws sample that
           * offscreen RT at t0 (the composite blit then shows it fullscreen). */
-@@ -4111,7 +7284,7 @@ static void render_frame(void)
+@@ -4111,7 +7506,7 @@ static void render_frame(void)
          { static int ed = -1;
            if (ed < 0) { const char* e = getenv("EMPTYTEX"); ed = e ? atoi(e) : 0; }
            extern uint8_t* vm_base;
@@ -6167,7 +6844,7 @@ index 0ecca8e..bba19ff 100644
                if (!dr->tex[_u].set || !dr->tex[_u].off) continue;
                u32 nz = 0, sz = dr->tex[_u].w * dr->tex[_u].h * 4u;
                for (u32 i2 = 0; i2 < sz && i2 < 0x20000u; i2 += 997)
-@@ -4154,7 +7327,7 @@ static void render_frame(void)
+@@ -4154,7 +7549,7 @@ static void render_frame(void)
            } }
          { static int sd = -1;
            if (sd < 0) { const char* e = getenv("SCREENTEX"); sd = e ? atoi(e) : 0; }
@@ -6176,7 +6853,7 @@ index 0ecca8e..bba19ff 100644
                if (dr->tex[_u].set && dr->tex[_u].w == s_d3d.width &&
                    dr->tex[_u].h == s_d3d.height) {
                    static u32 seen[16]; static int ns = 0; int known = 0;
-@@ -4169,12 +7342,19 @@ static void render_frame(void)
+@@ -4169,12 +7564,19 @@ static void render_frame(void)
          /* Fill this draw's t0-t3 SRV window (DRAW_SRV_BASE + d*4): each unit
           * resolves to an offscreen RT (sampled directly), an uploaded guest
           * texture, or a null SRV. */
@@ -6199,7 +6876,7 @@ index 0ecca8e..bba19ff 100644
                  dr->tex[_u].w == s_d3d.width && dr->tex[_u].h == s_d3d.height) {
                  static int en = -1;
                  if (en < 0) { const char* e = getenv("SCREEN_AS_TEX"); en = e ? atoi(e) : 1; }
-@@ -4210,9 +7390,70 @@ static void render_frame(void)
+@@ -4210,9 +7612,70 @@ static void render_frame(void)
                      }
                  }
              }
@@ -6270,7 +6947,7 @@ index 0ecca8e..bba19ff 100644
                      dr->tex_rt[_u] = rt;
                      srv_write(wslot, s_d3d.off_rt[rt].res, (DXGI_FORMAT)s_d3d.off_rt[rt].dxgi,
                                D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
-@@ -4241,6 +7482,10 @@ static void render_frame(void)
+@@ -4241,6 +7704,10 @@ static void render_frame(void)
                              (_bf == 0x87) ? DXGI_FORMAT_BC2_UNORM :
                              (_bf == 0x88) ? DXGI_FORMAT_BC3_UNORM :
                                              DXGI_FORMAT_R8_UNORM;
@@ -6281,7 +6958,7 @@ index 0ecca8e..bba19ff 100644
                          srv_write_ex(wslot, s_d3d.vp_tex[ts].res, sf,
                                    (_bf == 0x81) ? 0x1000
                                                  : rsx_remap_to_d3d(dr->tex[_u].ctrl1, _bf),
-@@ -4267,7 +7512,8 @@ static void render_frame(void)
+@@ -4267,7 +7734,8 @@ static void render_frame(void)
                                         dr_num_rts(dr),
                                         dr->rt_off ? rsx_surface_dxgi(dr->rt_fmt)
                                                    : DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -6291,7 +6968,7 @@ index 0ecca8e..bba19ff 100644
          if (perf_on()) s_perf_pso += perf_now() - _ps0;
      }
  
-@@ -4288,6 +7534,7 @@ static void render_frame(void)
+@@ -4288,6 +7756,7 @@ static void render_frame(void)
      /* Get DSV handle (single depth buffer shared across frames) */
      D3D12_CPU_DESCRIPTOR_HANDLE dsv_handle;
      s_d3d.dsv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.dsv_heap, &dsv_handle);
@@ -6299,7 +6976,7 @@ index 0ecca8e..bba19ff 100644
  
      if (perf_on()) s_perf_pre += perf_now() - _pre0;
      /* Set render target + depth */
-@@ -4302,19 +7549,19 @@ static void render_frame(void)
+@@ -4302,19 +7771,19 @@ static void render_frame(void)
          1.0f, 0, 0, NULL);
  
      /* Set viewport and scissor */
@@ -6323,7 +7000,7 @@ index 0ecca8e..bba19ff 100644
              ID3D12DescriptorHeap* heaps[] = { s_d3d.srv_heap };
              s_d3d.cmd_list->lpVtbl->SetDescriptorHeaps(s_d3d.cmd_list, 1, heaps);
              D3D12_GPU_DESCRIPTOR_HANDLE gh;
-@@ -4354,7 +7601,7 @@ static void render_frame(void)
+@@ -4354,7 +7823,7 @@ static void render_frame(void)
            if (_vd && _n < 3) {
              _n++;
              fprintf(stderr, "[D3D12-DBG] have_mvp=%d draw_count=%u vb_offset=%u\n",
@@ -6332,7 +7009,7 @@ index 0ecca8e..bba19ff 100644
              fprintf(stderr, "[D3D12-DBG] mvp rows: [%.2f %.2f %.2f %.2f][%.2f %.2f %.2f %.2f]"
                              "[%.2f %.2f %.2f %.2f][%.2f %.2f %.2f %.2f]\n",
                      mvp[0],mvp[1],mvp[2],mvp[3], mvp[4],mvp[5],mvp[6],mvp[7],
-@@ -4368,8 +7615,8 @@ static void render_frame(void)
+@@ -4368,8 +7837,8 @@ static void render_frame(void)
                              k, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
                  }
              }
@@ -6343,7 +7020,7 @@ index 0ecca8e..bba19ff 100644
                  fprintf(stderr, "[D3D12-DBG]  draw[%u] is_vp=%d is_clear=%d topo=%u cnt=%u vbofs=%u startv=%u rt=%u\n",
                          d, dr->is_vp, dr->is_clear, dr->topology, dr->vertex_count,
                          dr->vb_byte_offset, dr->vb_byte_offset / VERTEX_STRIDE, dr->rt_off);
-@@ -4382,16 +7629,16 @@ static void render_frame(void)
+@@ -4382,16 +7851,16 @@ static void render_frame(void)
           * must match the topology or D3D12 rejects the draw. */
          u32 last_topo = 0xFFFFFFFFu;
          ID3D12PipelineState* last_pso = NULL;
@@ -6363,7 +7040,7 @@ index 0ecca8e..bba19ff 100644
                  target_pso = s_d3d.pipeline_state_tex;
              } else if (dr->topology == RSX_TOPOLOGY_POINTS) {
                  target_pso = s_d3d.pipeline_state_points
-@@ -4417,26 +7664,26 @@ static void render_frame(void)
+@@ -4417,26 +7886,26 @@ static void render_frame(void)
  
      /* VP pass: real decompiled vertex program + atlas alpha-test PS. Feeds raw
       * float4 attrib0 from vp_vb and the vp_c[] constant bank. */
@@ -6398,7 +7075,7 @@ index 0ecca8e..bba19ff 100644
                      (void*)vpso, (void*)s_d3d.vp_root_sig); } }
          if (any && vpso) {
              s_d3d.cmd_list->lpVtbl->SetGraphicsRootSignature(s_d3d.cmd_list, s_d3d.vp_root_sig);
-@@ -4451,9 +7698,10 @@ static void render_frame(void)
+@@ -4451,9 +7920,10 @@ static void render_frame(void)
              s_d3d.cmd_list->lpVtbl->SetGraphicsRootDescriptorTable(s_d3d.cmd_list, 1, gh);
              D3D12_VERTEX_BUFFER_VIEW vbv;
              vbv.BufferLocation = s_d3d.vp_vb->lpVtbl->GetGPUVirtualAddress(s_d3d.vp_vb)
@@ -6411,7 +7088,7 @@ index 0ecca8e..bba19ff 100644
              s_d3d.cmd_list->lpVtbl->IASetVertexBuffers(s_d3d.cmd_list, 0, 1, &vbv);
              D3D12_GPU_DESCRIPTOR_HANDLE gh_base;
              s_d3d.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &gh_base);
-@@ -4461,11 +7709,17 @@ static void render_frame(void)
+@@ -4461,11 +7931,17 @@ static void render_frame(void)
              float vp_last_w = 0, vp_last_h = 0;    /* for DRAWARGS */
              float dvp_x = 0, dvp_y = 0, dvp_w = 0, dvp_h = 0;  /* per-draw, for DRAWARGS */
              int cur_m[3] = {-1, -1, -1};           /* MRT B/C/D: -1 = unbound   */
@@ -6431,7 +7108,7 @@ index 0ecca8e..bba19ff 100644
                  /* The reduced-viewport passes (this title's reflection, drawn
                   * into a region of the same target) finish here -- snapshot
                   * before the full-screen scene overwrites them. */
-@@ -4494,16 +7748,17 @@ static void render_frame(void)
+@@ -4494,16 +7970,17 @@ static void render_frame(void)
                  for (int _m = 0; _m < 3; _m++)
                      wantm[_m] = dr->rt_mrt[_m] ? off_rt_find(dr->rt_mrt[_m]) : -1;
                  if (want != cur_rt || wantm[0] != cur_m[0] ||
@@ -6453,7 +7130,7 @@ index 0ecca8e..bba19ff 100644
                      }
                      for (int _m = 0; _m < 3 && wantm[_m] >= 0; _m++) {
                          off_rt_transition(wantm[_m], D3D12_RESOURCE_STATE_RENDER_TARGET);
-@@ -4514,8 +7769,27 @@ static void render_frame(void)
+@@ -4514,8 +7991,27 @@ static void render_frame(void)
                      s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, nrt, rh, FALSE, &dsv_handle);
                      s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &vp);
                      s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &sc);
@@ -6483,7 +7160,7 @@ index 0ecca8e..bba19ff 100644
                      /* RT_CLEARDBG=2: magenta-clear the surface the DRAWS bind,
                       * at the moment they bind it. The guest's own clears may go
                       * to a different surface entirely (they do here: clears to
-@@ -4542,7 +7816,7 @@ static void render_frame(void)
+@@ -4542,7 +8038,7 @@ static void render_frame(void)
                        if (tt < 0) { const char* e = getenv("VP_TESTTRI"); tt = e ? atoi(e) : 0; }
                        if (tt && want >= 0 && s_d3d.vp_vb_mapped) {
                            float* vtx = (float*)((char*)s_d3d.vp_vb_mapped
@@ -6492,7 +7169,7 @@ index 0ecca8e..bba19ff 100644
                                + (u64)1000 * 256u);
                            static const float tri[3][4] = {
                                {-2.0f, -2.0f, 0.0f, 1.0f},
-@@ -4562,6 +7836,7 @@ static void render_frame(void)
+@@ -4562,6 +8058,7 @@ static void render_frame(void)
                      for (int _m = 0; _m < 3; _m++) cur_m[_m] = wantm[_m];
                  }
                  if (dr->is_clear) {
@@ -6500,7 +7177,7 @@ index 0ecca8e..bba19ff 100644
                      D3D12_CPU_DESCRIPTOR_HANDLE rh =
                          (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
                      /* RT_CLEARDBG=1: clear offscreen targets to magenta rather
-@@ -4605,22 +7880,26 @@ static void render_frame(void)
+@@ -4605,22 +8102,26 @@ static void render_frame(void)
                                                  dr->rt_off ? rsx_surface_dxgi(dr->rt_fmt)
                                                             : DXGI_FORMAT_R8G8B8A8_UNORM,
                                                  dr->fp_exp32, dr->cmask, dr->cull,
@@ -6533,7 +7210,7 @@ index 0ecca8e..bba19ff 100644
                      }
                      D3D12_RECT dsc = {(LONG)dvp.TopLeftX, (LONG)dvp.TopLeftY,
                                        (LONG)(dvp.TopLeftX + dvp.Width),
-@@ -4633,23 +7912,40 @@ static void render_frame(void)
+@@ -4633,23 +8134,40 @@ static void render_frame(void)
                  /* Per-draw textures: bind this draw's t0-t3 SRV window.
                   * Any sampled offscreen RT transitions to PSR first (never
                   * one of the currently-bound colour targets). */
@@ -6578,7 +7255,7 @@ index 0ecca8e..bba19ff 100644
                  /* DRAWARGS=<N>: the arguments actually handed to the GPU, plus
                   * the target they are aimed at. A zero vertex count, or a start
                   * vertex past the buffer, rasterises nothing while every other
-@@ -4685,8 +7981,27 @@ static void render_frame(void)
+@@ -4685,8 +8203,27 @@ static void render_frame(void)
                        s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(
                            s_d3d.cmd_list, bn, brh, FALSE, &dsv_handle);
                    } }
@@ -6607,7 +7284,7 @@ index 0ecca8e..bba19ff 100644
                  /* VP_SUBMIT=<N>: prove the VP pass actually reaches the GPU.
                   * "records exist" and "draws were submitted" are different
                   * claims, and every blank-output investigation conflates them. */
-@@ -4705,8 +8020,8 @@ static void render_frame(void)
+@@ -4705,8 +8242,8 @@ static void render_frame(void)
              /* Leave the backbuffer bound for the dump/present epilogue. */
              if (cur_rt >= 0) {
                  s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, 1, &rtv_handle, FALSE, &dsv_handle);
@@ -6618,7 +7295,7 @@ index 0ecca8e..bba19ff 100644
                  s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &vp);
                  s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &sc);
              }
-@@ -4777,7 +8092,7 @@ static void render_frame(void)
+@@ -4777,7 +8314,7 @@ static void render_frame(void)
              double fr = s_perf_frame > 0 ? s_perf_frame : 1;
              fprintf(stderr, "[PERF] %.2f fps | tex %.2fs (%.0f%%, %d calls) | vtx %.2fs"
                              " (%.0f%%, %.0fk verts) | render_frame %.2fs (%.0f%%)"
@@ -6627,7 +7304,7 @@ index 0ecca8e..bba19ff 100644
                      20.0 / fr,
                      s_perf_tex, 100.0 * s_perf_tex / fr, s_perf_ntex,
                      s_perf_vtx, 100.0 * s_perf_vtx / fr,
-@@ -4787,9 +8102,10 @@ static void render_frame(void)
+@@ -4787,9 +8324,10 @@ static void render_frame(void)
                      s_perf_srv, 100.0 * s_perf_srv / fr,
                      s_perf_pso, 100.0 * s_perf_pso / fr,
                      s_perf_pso_calls, s_perf_pso_miss, s_perf_pso_hashbytes / 1024,
@@ -6640,7 +7317,7 @@ index 0ecca8e..bba19ff 100644
              s_perf_pso_calls = 0; s_perf_pso_miss = 0; s_perf_pso_hashbytes = 0;
              s_perf_ntex = 0; s_perf_texbytes = 0; s_perf_nverts = 0;
          }
-@@ -4809,11 +8125,19 @@ static void render_frame(void)
+@@ -4809,11 +8347,19 @@ static void render_frame(void)
          s_lock_valid = 1;
          s_lock_sx = s_lock_sy = 0.0; s_lock_n = 0;
      }
@@ -6665,7 +7342,7 @@ index 0ecca8e..bba19ff 100644
  
      /* Debug: RTT_SAVERT=<hex raw offset>[:frame] copies that offscreen RT
       * into a readback buffer this frame and writes rt_save.bmp (half-float
-@@ -4905,6 +8229,14 @@ static void render_frame(void)
+@@ -4905,6 +8451,14 @@ static void render_frame(void)
      if (s_d3d.dump_skip_left > 0 && s_d3d.dump_frames_left > 0) s_d3d.dump_skip_left--;
  skip_dump_consider: ;
      guest_fb_present(fi);
@@ -6680,7 +7357,7 @@ index 0ecca8e..bba19ff 100644
      composite_present(fi);
      int dumping = (s_d3d.dump_frames_left > 0 && s_d3d.readback_buf
                     && s_d3d.dump_skip_left == 0);
-@@ -4921,7 +8253,9 @@ skip_dump_consider: ;
+@@ -4921,7 +8475,9 @@ skip_dump_consider: ;
                             s_every = e ? atoi(e) : 0; }
          if (s_every > 1) s_d3d.dump_skip_left = s_every - 1;
      }
@@ -6690,7 +7367,7 @@ index 0ecca8e..bba19ff 100644
          /* RT -> COPY_SOURCE, copy into the readback buffer, then -> PRESENT. */
          barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
          barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
-@@ -4932,8 +8266,8 @@ skip_dump_consider: ;
+@@ -4932,8 +8488,8 @@ skip_dump_consider: ;
          dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
          dst.PlacedFootprint.Offset = 0;
          dst.PlacedFootprint.Footprint.Format   = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -6701,7 +7378,7 @@ index 0ecca8e..bba19ff 100644
          dst.PlacedFootprint.Footprint.Depth    = 1;
          dst.PlacedFootprint.Footprint.RowPitch = s_d3d.readback_pitch;
          src.pResource = s_d3d.render_targets[fi];
-@@ -4948,12 +8282,28 @@ skip_dump_consider: ;
+@@ -4948,12 +8504,28 @@ skip_dump_consider: ;
          /* End-of-frame fallback snapshot: used when the frame never contained a
           * reduced-viewport pass to capture mid-frame. */
          screen_copy_capture(fi);
@@ -6730,7 +7407,7 @@ index 0ecca8e..bba19ff 100644
      /* Close and execute */
      s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
      ID3D12CommandList* cmd_lists[] = {(ID3D12CommandList*)s_d3d.cmd_list};
-@@ -5092,28 +8442,74 @@ skip_dump_consider: ;
+@@ -5092,28 +8664,74 @@ skip_dump_consider: ;
        if (cap) {
          static int s_cap_parsed = 0;
          static u32 s_cap_start = 0, s_cap_count = 1, s_cap_stride = 1, s_cap_done = 0;
@@ -6812,7 +7489,7 @@ index 0ecca8e..bba19ff 100644
  
      s_d3d.frame_count++;
  
-@@ -5132,13 +8528,196 @@ skip_dump_consider: ;
+@@ -5132,13 +8750,196 @@ skip_dump_consider: ;
                       g_rsx_title_base,
                       s_tframes * 1000.0 / (double)(tnow - s_tt0),
                       s_dbg_last_draws, s_d3d.width, s_d3d.height);
@@ -7010,7 +7687,7 @@ index 0ecca8e..bba19ff 100644
  /* ---------------------------------------------------------------------------
   * RSX backend callbacks
   * -----------------------------------------------------------------------*/
-@@ -5168,6 +8747,7 @@ static void d3d12_end_frame(void* ud)
+@@ -5168,6 +8969,7 @@ static void d3d12_end_frame(void* ud)
  
  static u32 s_dbg_clears_since_present = 0;   /* CELLMARK_BLINKDBG */
  static u32 s_clear_presents = 0;   /* presents issued at clear (frame boundary) */
@@ -7018,7 +7695,7 @@ index 0ecca8e..bba19ff 100644
  
  /* FRAME_BUDGET=1: how much geometry a guest frame actually asks for, versus
   * what the per-frame vertex buffer can hold. A frame that overflows is silently
-@@ -5251,6 +8831,7 @@ static void d3d12_clear(void* ud, u32 flags, u32 color, float depth, u8 stencil)
+@@ -5251,6 +9053,7 @@ static void d3d12_clear(void* ud, u32 flags, u32 color, float depth, u8 stencil)
              dr->rt_off = rt; memcpy(dr->rt_mrt, mrt, sizeof(mrt));
              dr->rt_w = rt_w; dr->rt_h = rt_h;
              dr->rt_fmt = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->surface_format : 0;
@@ -7026,7 +7703,7 @@ index 0ecca8e..bba19ff 100644
              memcpy(dr->cc, cc, sizeof(cc));
              dr->clear_mask = flags;
              dr->clear_z = depth;
-@@ -5324,11 +8905,16 @@ static void d3d12_clear(void* ud, u32 flags, u32 color, float depth, u8 stencil)
+@@ -5324,11 +9127,16 @@ static void d3d12_clear(void* ud, u32 flags, u32 color, float depth, u8 stencil)
                     s_d3d.draw_count);
          render_frame();
          s_clear_presents++;
@@ -7043,7 +7720,7 @@ index 0ecca8e..bba19ff 100644
  }
  
  static void d3d12_set_render_target(void* ud, const rsx_state* state)
-@@ -5506,7 +9092,9 @@ void rsx_vtx_pos_dbg(const rsx_state* state, const float* v, u32 n)
+@@ -5506,7 +9314,9 @@ void rsx_vtx_pos_dbg(const rsx_state* state, const float* v, u32 n)
  
  static void vp_attrs_dbg(const rsx_state* state)
  {
@@ -7054,7 +7731,7 @@ index 0ecca8e..bba19ff 100644
      /* VP_ATTRS_FP=<hex shader_program>: dump only the draws that use one
       * fragment program. Without it the first six draws are whatever the frame
       * happens to start with, which is never the mesh being investigated. */
-@@ -5534,7 +9122,7 @@ static void vp_attrs_dbg(const rsx_state* state)
+@@ -5534,7 +9344,7 @@ static void vp_attrs_dbg(const rsx_state* state)
      /* VP_ATTRS_DUMP=<attr>:<n>: read n entries of that attribute straight out of
       * guest memory. Answers "did the guest write these values, or did our fetch
       * mangle them" without inferring it from the rendered image. */
@@ -7063,7 +7740,7 @@ index 0ecca8e..bba19ff 100644
        int ai = 0, cnt = 8; sscanf(e, "%d:%d", &ai, &cnt);
        const rsx_vertex_attrib* a = &state->vertex_attribs[ai];
        if (!a->enabled || !a->stride) return;
-@@ -5630,7 +9218,7 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5630,7 +9440,7 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
          /* quad -> two triangles (perimeter winding) */
          static const int idx[6] = {0,1,2, 0,2,3};
          for (int t = 0; t < 6; t++) { memcpy(&out[o*16], c[idx[t]], sizeof(c[0])); o++; }
@@ -7072,7 +7749,7 @@ index 0ecca8e..bba19ff 100644
              FILE* f = fopen("vtx_dump.txt", _n==1 ? "w" : "a");
              if (f) { for (u32 k = 0; k < 4; k++)
                  fprintf(f, "q%02d v%u a0=(%.3f,%.3f,%.3f,%.3f) a8=(%.3f,%.3f)\n", _n, k,
-@@ -5644,6 +9232,72 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5644,6 +9454,72 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
  
  /* Straight triangle-list upload through the VP path (gcm/cube's cube draws
   * TRIANGLES, prim 5 -- no expansion needed). */
@@ -7145,7 +7822,7 @@ index 0ecca8e..bba19ff 100644
  static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
  {
      extern uint8_t* vm_base;
-@@ -5653,15 +9307,21 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5653,15 +9529,21 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
      vp_attrs_dbg(state);
      u32 maxv = (MAX_VERTICES * VP_VERT_STRIDE - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
      if (count > maxv) { s_drop_draws++;
@@ -7170,7 +7847,7 @@ index 0ecca8e..bba19ff 100644
        if (perf_on()) { s_perf_vtx += perf_now() - _tv; s_perf_nverts += count; } }
      /* IDXDBG=<hex shader_program>: vertex range for that program's draws. */
      { static const char* ie = (const char*)1; static u32 iw = 0;
-@@ -5691,7 +9351,9 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5691,7 +9573,9 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
            fprintf(stderr, "  | constants: %d non-zero, slots %d..%d", nz, lo, hi); }
          fprintf(stderr, "%c", 10);
        } }
@@ -7181,7 +7858,7 @@ index 0ecca8e..bba19ff 100644
          static int _n=0; if (PS3_LOG_FIRST(_n, 1)) {
          FILE* f = fopen("vtx_dump.txt", "w");
          if (f) { fprintf(f, "G-buffer draw surf0=0x%X count=%u first=%u\n",
-@@ -5702,7 +9364,8 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
+@@ -5702,7 +9586,8 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
                  out[k*16+2].v[0],out[k*16+2].v[1],out[k*16+2].v[2],
                  out[k*16+9].v[0],out[k*16+9].v[1],out[k*16+9].v[2],out[k*16+9].v[3]);
            fclose(f); } } }
@@ -7191,7 +7868,7 @@ index 0ecca8e..bba19ff 100644
      return count;
  }
  
-@@ -5772,7 +9435,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5772,7 +9657,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
              read_vp_vertex(state, read_guest_index(state, first + q*4 + k), c[k]);
          static const int idx[6] = {0,1,2, 0,2,3};
          for (int t = 0; t < 6; t++) { memcpy(&out[o*16], c[idx[t]], sizeof(c[0])); o++; }
@@ -7200,7 +7877,7 @@ index 0ecca8e..bba19ff 100644
              FILE* f = fopen("vtx_dump.txt", _n==1 ? "w" : "a");
              if (f) {
                  const float* vs_ = state->viewport_scale;
-@@ -5795,16 +9458,180 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5795,16 +9680,180 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
      return o;
  }
  
@@ -7382,7 +8059,7 @@ index 0ecca8e..bba19ff 100644
              fprintf(stderr, "[VBFULL] fp=0x%X wanted %u verts, room for %u%c",
                      state->shader_program, count, maxv, 10); }
          count = maxv - (maxv % 3); }
-@@ -5845,8 +9672,9 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
+@@ -5845,8 +9894,9 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
         * across all of them converges on the centre of the whole field -- which is
         * where there is nothing in particular. A single slice is a stable target
         * and can be magnified without drifting off it. */
@@ -7393,7 +8070,7 @@ index 0ecca8e..bba19ff 100644
        if (wantl && s_d3d.cur_texs[0].raw == wantl && count
            && (pick == -2 || (int)first == pick)) {
            double sx = 0, sy = 0, sz = 0;
-@@ -6022,6 +9850,27 @@ static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count,
+@@ -6022,6 +10072,27 @@ static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count,
      if (count < 3) return 0;
      u32 tris = count - 2;
      u32 maxv = (MAX_VERTICES * VP_VERT_STRIDE - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
@@ -7421,7 +8098,7 @@ index 0ecca8e..bba19ff 100644
      if (tris * 3 > maxv) tris = maxv / 3;
      VPSlot* out = (VPSlot*)((u8*)s_d3d.vp_vb_mapped
          + (u64)s_d3d.vp_parity * MAX_VERTICES * VP_VERT_STRIDE + s_d3d.vp_vb_offset);
-@@ -6040,6 +9889,23 @@ static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count,
+@@ -6040,6 +10111,23 @@ static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count,
  
  static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
  {
@@ -7445,7 +8122,7 @@ index 0ecca8e..bba19ff 100644
      /* RSX_LIVE_FEED_DBG=1: pair with the [feed] method counts so "the FIFO
       * carries no draw batches" can be checked against "the backend is told
       * to draw" in the same run. */
-@@ -6050,8 +9916,11 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6050,8 +10138,11 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
      (void)ud;
      /* Log the first 20 calls in detail, then every 1000th to show liveness
       * without flooding. */
@@ -7458,7 +8135,7 @@ index 0ecca8e..bba19ff 100644
          printf("[D3D12] draw_arrays #%llu prim=%u first=%u count=%u\n",
                 (unsigned long long)s_total, primitive, first, count);
      }
-@@ -6077,14 +9946,16 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6077,14 +10168,16 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
              if (emitted && s_d3d.draw_count < MAX_DRAWS) {
                  D3D12DrawRecord* dr = &s_d3d.draws[s_d3d.draw_count];
                  dr->vb_byte_offset = rec;
@@ -7477,7 +8154,7 @@ index 0ecca8e..bba19ff 100644
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
              dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
                  dr->cmask = 0xF;
-@@ -6094,19 +9965,23 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6094,19 +10187,23 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                                | ((_cm & 0x00000100) ? 2u : 0u)   /* G */
                                | ((_cm & 0x00000001) ? 4u : 0u)   /* B */
                                | ((_cm & 0x01000000) ? 8u : 0u);  /* A */
@@ -7502,7 +8179,7 @@ index 0ecca8e..bba19ff 100644
                      dr->tex[_u].cube  = s_d3d.cur_texs[_u].cube;
                      dr->tex[_u].mips  = s_d3d.cur_texs[_u].mips;
                      dr->tex[_u].set = s_d3d.cur_texs[_u].set;
-@@ -6125,6 +10000,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6125,6 +10222,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                                  dr->blend, dr->blend_key, 10); } }
                  dr->rt_off = current_rt_off(&dr->rt_w, &dr->rt_h, dr->rt_mrt);
                  dr->rt_fmt = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->surface_format : 0;
@@ -7510,7 +8187,7 @@ index 0ecca8e..bba19ff 100644
                  if (s_d3d.current_rsx_state) {
                      dr->vp_x = s_d3d.current_rsx_state->viewport_x;
                      dr->vp_y = s_d3d.current_rsx_state->viewport_y;
-@@ -6132,6 +10008,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6132,6 +10230,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                      dr->vp_h = s_d3d.current_rsx_state->viewport_h;
                  } else { dr->vp_x = dr->vp_y = dr->vp_w = dr->vp_h = 0; }
                  dr->cb_slot = s_d3d.draw_count;
@@ -7518,7 +8195,7 @@ index 0ecca8e..bba19ff 100644
                  vp_record_cb(s_d3d.draw_count, dr->vs_idx, dr);
                  s_d3d.draw_count++;
              }
-@@ -6142,6 +10019,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6142,6 +10241,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
          if (emitted == 0) return;
          if (s_d3d.draw_count < MAX_DRAWS) {
              s_d3d.draws[s_d3d.draw_count].vb_byte_offset = record_offset;
@@ -7526,7 +8203,7 @@ index 0ecca8e..bba19ff 100644
              s_d3d.draws[s_d3d.draw_count].vertex_count   = emitted;
              s_d3d.draws[s_d3d.draw_count].topology       = RSX_TOPOLOGY_TRIANGLES;
              s_d3d.draws[s_d3d.draw_count].textured       = s_d3d.tex_bound;
-@@ -6169,9 +10047,11 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6169,9 +10269,11 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
          s_d3d.vp_vb_mapped && s_d3d.vp_root_sig &&
          s_d3d.current_rsx_state && s_d3d.current_rsx_state->vp_ucode_bytes >= 16) {
          u32 rec = s_d3d.vp_vb_offset;
@@ -7538,7 +8215,7 @@ index 0ecca8e..bba19ff 100644
          /* RSX splits one primitive stream across several DRAW_ARRAYS entries
           * inside a single BEGIN/END (each carries at most 256 vertices), and the
           * hardware concatenates them before assembling primitives. Recording a
-@@ -6192,6 +10072,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6192,6 +10294,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                                      ? s_d3d.current_rsx_state->begin_epoch : 0) &&
                  pv->vb_byte_offset + pv->vertex_count * VP_VERT_STRIDE == rec) {
                  pv->vertex_count += emitted;
@@ -7546,7 +8223,7 @@ index 0ecca8e..bba19ff 100644
                  s_d3d.merge_first_end = first + count;
                  return;
              }
-@@ -6199,14 +10080,16 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6199,14 +10302,16 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
          if (emitted && s_d3d.draw_count < MAX_DRAWS) {
              D3D12DrawRecord* dr = &s_d3d.draws[s_d3d.draw_count];
              dr->vb_byte_offset = rec;
@@ -7565,7 +8242,7 @@ index 0ecca8e..bba19ff 100644
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
              dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
              dr->cmask = 0xF;
-@@ -6216,19 +10099,23 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6216,19 +10321,23 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                            | ((_cm & 0x00000100) ? 2u : 0u)   /* G */
                            | ((_cm & 0x00000001) ? 4u : 0u)   /* B */
                            | ((_cm & 0x01000000) ? 8u : 0u);  /* A */
@@ -7590,7 +8267,7 @@ index 0ecca8e..bba19ff 100644
                      dr->tex[_u].cube  = s_d3d.cur_texs[_u].cube;
                      dr->tex[_u].mips  = s_d3d.cur_texs[_u].mips;
                  dr->tex[_u].set = s_d3d.cur_texs[_u].set;
-@@ -6241,6 +10128,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6241,6 +10350,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
              dr->blend_key = rsx_blend_key(s_d3d.current_rsx_state, dr->blend);
              dr->rt_off = current_rt_off(&dr->rt_w, &dr->rt_h, dr->rt_mrt);
              dr->rt_fmt = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->surface_format : 0;
@@ -7598,7 +8275,7 @@ index 0ecca8e..bba19ff 100644
              if (s_d3d.current_rsx_state) {
                  dr->vp_x = s_d3d.current_rsx_state->viewport_x;
                  dr->vp_y = s_d3d.current_rsx_state->viewport_y;
-@@ -6248,6 +10136,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6248,6 +10358,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
                  dr->vp_h = s_d3d.current_rsx_state->viewport_h;
              } else { dr->vp_x = dr->vp_y = dr->vp_w = dr->vp_h = 0; }
              dr->cb_slot = s_d3d.draw_count;
@@ -7606,7 +8283,7 @@ index 0ecca8e..bba19ff 100644
                  vp_record_cb(s_d3d.draw_count, dr->vs_idx, dr);
              s_d3d.draw_count++;
              /* Anchor for merging the next DRAW_ARRAYS batch of this stream. */
-@@ -6277,6 +10166,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6277,6 +10388,7 @@ static void d3d12_draw_arrays(void* ud, u32 primitive, u32 first, u32 count)
  
      if (s_d3d.draw_count < MAX_DRAWS) {
          s_d3d.draws[s_d3d.draw_count].vb_byte_offset = record_offset;
@@ -7614,7 +8291,7 @@ index 0ecca8e..bba19ff 100644
          s_d3d.draws[s_d3d.draw_count].vertex_count   = actual_count;
          s_d3d.draws[s_d3d.draw_count].topology       = topo;
          s_d3d.draws[s_d3d.draw_count].textured       = 0;
-@@ -6311,12 +10201,60 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6311,12 +10423,60 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
       * triangles per quad, TRIANGLES straight through, STRIP/FAN -> triangle
       * list. Other primitives are skipped rather than drawn wrong. */
      u32 emitted = 0;
@@ -7676,7 +8353,7 @@ index 0ecca8e..bba19ff 100644
          static int _skip = 0;
          if (PS3_LOG_FIRST(_skip, 3))
              printf("[D3D12] draw_indexed: skipping prim=%u (not wired)\n", primitive);
-@@ -6325,7 +10263,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6325,7 +10485,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
      /* Same BEGIN/END batch concatenation as the non-indexed path: this title's
       * fluid arrives as ~3000 DRAW_INDEX_ARRAY batches of 256, and 256 is not a
       * multiple of 3, so every batch after the first assembled out of phase. */
@@ -7685,7 +8362,7 @@ index 0ecca8e..bba19ff 100644
          s_d3d.merge_first_end == first && primitive == RSX_PRIMITIVE_TRIANGLES) {
          D3D12DrawRecord* pv = &s_d3d.draws[s_d3d.draw_count - 1];
          u32 fpnow = s_d3d.current_rsx_state
-@@ -6336,6 +10274,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6336,6 +10496,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
                                  ? s_d3d.current_rsx_state->begin_epoch : 0) &&
              pv->vb_byte_offset + pv->vertex_count * VP_VERT_STRIDE == rec) {
              pv->vertex_count += emitted;
@@ -7693,7 +8370,7 @@ index 0ecca8e..bba19ff 100644
              s_d3d.merge_first_end = first + count;
              return;
          }
-@@ -6343,14 +10282,17 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6343,14 +10504,17 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
      if (emitted && s_d3d.draw_count < MAX_DRAWS) {
          D3D12DrawRecord* dr = &s_d3d.draws[s_d3d.draw_count];
          dr->vb_byte_offset = rec;
@@ -7713,7 +8390,7 @@ index 0ecca8e..bba19ff 100644
          dr->begin_epoch = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->begin_epoch : 0;
          dr->cmask = 0xF;
          if (s_d3d.current_rsx_state) {
-@@ -6359,31 +10301,36 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6359,31 +10523,36 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
                        | ((_cm & 0x00000100) ? 2u : 0u)   /* G */
                        | ((_cm & 0x00000001) ? 4u : 0u)   /* B */
                        | ((_cm & 0x01000000) ? 8u : 0u);  /* A */
@@ -7752,7 +8429,7 @@ index 0ecca8e..bba19ff 100644
          if (s_d3d.current_rsx_state) {
              dr->vp_x = s_d3d.current_rsx_state->viewport_x;
              dr->vp_y = s_d3d.current_rsx_state->viewport_y;
-@@ -6391,6 +10338,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
+@@ -6391,6 +10560,7 @@ static void d3d12_draw_indexed(void* ud, u32 primitive, u32 first, u32 count)
              dr->vp_h = s_d3d.current_rsx_state->viewport_h;
          } else { dr->vp_x = dr->vp_y = dr->vp_w = dr->vp_h = 0; }
          dr->cb_slot = s_d3d.draw_count;
@@ -7760,7 +8437,7 @@ index 0ecca8e..bba19ff 100644
                  vp_record_cb(s_d3d.draw_count, dr->vs_idx, dr);
          s_d3d.draw_count++;
          /* Anchor for merging the next batch of this indexed stream. */
-@@ -6435,7 +10383,8 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6435,7 +10605,8 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
       * resolved EA + a content probe -- used to diagnose the Bink frame-buffer
       * ring mismatch (the draw binds a cleared buffer 0x4D80 before the one the
       * decoder actually fills). */
@@ -7770,7 +8447,7 @@ index 0ecca8e..bba19ff 100644
          ((width == 640 && height == 360) || (width == 320 && height == 180))) {
          extern u32 cellGcmResolveLocated(int local, u32 offset);
          static int _mv = 0; if (PS3_LOG_FIRST(_mv, 24)) {
-@@ -6470,11 +10419,26 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6470,11 +10641,26 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
      /* VP path: record the latest bound texture (any supported format) so draws
       * can carry it per-draw. Location bits (format[1:0]): 1 = LOCAL, 2 = MAIN. */
      extern u32 cellGcmResolveLocated(int local, u32 offset);
@@ -7799,7 +8476,7 @@ index 0ecca8e..bba19ff 100644
          /* TEX_RESOLVE_AUTO=1: resolve through the page tables (local-page map
           * then IO table) instead of trusting the format's location bits. A
           * texture the guest built in main memory but tagged local resolves to
-@@ -6520,9 +10484,12 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
+@@ -6520,9 +10706,12 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
          s_d3d.cur_texs[unit].w = width; s_d3d.cur_texs[unit].h = height;
          s_d3d.cur_texs[unit].fmt = format;   /* full byte: LN(0x20)/UN(0x40) kept */
          s_d3d.cur_texs[unit].ctrl1 = tex->control1;
@@ -7813,7 +8490,7 @@ index 0ecca8e..bba19ff 100644
              u32 k = (unit<<24) | (((tex->format>>8) & 0xFFu)<<16) | (width & 0xFFFFu);
              int f=0; for (int i=0;i<ns;i++) if (seen[i]==k) f=1;
              if (!f && ns < 64) { seen[ns++]=k;
-@@ -6636,6 +10603,12 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
+@@ -6636,6 +10825,12 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
      memset(&s_d3d, 0, sizeof(s_d3d));
      s_d3d.width = width;
      s_d3d.height = height;
@@ -7826,7 +8503,7 @@ index 0ecca8e..bba19ff 100644
      s_d3d.clear_color[0] = 0.0f;
      s_d3d.clear_color[1] = 0.0f;
      s_d3d.clear_color[2] = 0.1f;
-@@ -6703,6 +10676,7 @@ void rsx_d3d12_backend_shutdown(void)
+@@ -6703,6 +10898,7 @@ void rsx_d3d12_backend_shutdown(void)
  {
      if (!s_d3d.initialized) return;
  
@@ -7834,7 +8511,7 @@ index 0ecca8e..bba19ff 100644
      wait_for_gpu();
  
      /* Release D3D12 resources */
-@@ -6760,7 +10734,12 @@ void rsx_d3d12_backend_present(void)
+@@ -6760,7 +10956,12 @@ void rsx_d3d12_backend_present(void)
       * that partial present right after the FIFO ring recycle was the visible
       * blink. Keep the ticker present solely as the boot-time fallback (before
       * the first framed clear arrives). */
@@ -7848,7 +8525,7 @@ index 0ecca8e..bba19ff 100644
          return;
  
      /* Same display gate as d3d12_present: a batch of offscreen pass work only
-@@ -6826,6 +10805,7 @@ void rsx_d3d12_backend_present(void)
+@@ -6826,6 +11027,7 @@ void rsx_d3d12_backend_present(void)
       * offscreen surface -- was DISCARDED rather than deferred, so the texture
       * it produces was never written and whatever sampled it later read an
       * empty resource. Only the Present needs onscreen content. */

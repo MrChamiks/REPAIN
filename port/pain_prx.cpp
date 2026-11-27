@@ -335,11 +335,15 @@ static void pain_save_hook(const char*, const char* name, int, void* buf, uint32
 extern "C" int (*g_rsx_tex_replace)(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
                                     uint8_t** rgba);
 extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+/* Trophy icons for the overlay's F2 list (pain_mods.cpp). */
+extern "C" int (*g_rsx_png_decode)(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
+extern "C" int pain_png_decode(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
 
 extern "C" void pain_prx_register_hle(void)
 {
     if (!getenv("PAIN_NO_UNLOCK")) g_savedata_file_hook = pain_save_hook;
     g_rsx_tex_replace = pain_tex_replace;
+    g_rsx_png_decode = pain_png_decode;
     /* The game's klicensee (work/find_klic.py, in the EBOOT at file offset 0x75000c): 07.60 opens its
      * free (license 3) EDATs before its first sceNpDrmIsAvailable call, so hand it to the EDAT reader now. */
     static const uint8_t klic[16] = {0xC0,0xA3,0xB3,0x64,0x1C,0x2A,0xD1,0xEF,0x23,0x15,0x3A,0x48,0xA3,0xE1,0x2F,0xE7};

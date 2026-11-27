@@ -119,3 +119,28 @@ extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_
     }
     return 0;
 }
+
+/* The overlay's PNG hook (rsx_d3d12_backend.c, g_rsx_png_decode): a PNG in memory (the trophy
+ * icons of TROPHY.TRP) scaled to w x h, as premultiplied BGRA (0xAARRGGBB words). */
+extern "C" int pain_png_decode(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra)
+{
+    static bool com = false;
+    if (!com) { CoInitializeEx(NULL, COINIT_MULTITHREADED); com = true; }
+    IWICImagingFactory* fac = NULL;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                IID_IWICImagingFactory, (void**)&fac)) || !fac) return 0;
+    IWICStream* st = NULL; IWICBitmapDecoder* dec = NULL; IWICBitmapFrameDecode* fr = NULL;
+    IWICBitmapScaler* sc = NULL; IWICFormatConverter* cv = NULL;
+    bool ok = SUCCEEDED(fac->CreateStream(&st)) &&
+              SUCCEEDED(st->InitializeFromMemory(const_cast<BYTE*>(png), size)) &&
+              SUCCEEDED(fac->CreateDecoderFromStream(st, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
+              SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(fac->CreateBitmapScaler(&sc)) &&
+              SUCCEEDED(sc->Initialize(fr, w, h, WICBitmapInterpolationModeFant)) &&
+              SUCCEEDED(fac->CreateFormatConverter(&cv)) &&
+              SUCCEEDED(cv->Initialize(sc, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                       NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
+              SUCCEEDED(cv->CopyPixels(NULL, w * 4, w * h * 4, (BYTE*)bgra));
+    if (cv) cv->Release(); if (sc) sc->Release(); if (fr) fr->Release(); if (dec) dec->Release();
+    if (st) st->Release(); fac->Release();
+    return ok ? 1 : 0;
+}

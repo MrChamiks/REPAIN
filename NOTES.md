@@ -1802,3 +1802,29 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   present; the stall report (gcm_stuck_report + rsx_d3d12_stall_report) stays for whatever comes next.
 - The MovieLot "frozen image" of 28 Oct (user session) had the same signature and is very likely the same bug.
 
+
+## Trophies, F2 trophy list, saves (27 Nov, morning)
+- Saves work: leaving a level (module_stop) starts the game's "Pain_Auto_Save" thread -> cellSaveData AutoSave2 ->
+  SYS-DATA rewritten (user session of 28 Oct: Museum free play stats, high scores DTtutorHSv1, C_* unlocks --
+  characters / outfits earned in play: C_Santa's Helpe, C_BrockLee, C_Daxter, C_FatPrincess...). The test driver
+  kills the process inside the level, so test runs never save (SYS-DATA still dated 28 Oct after the night).
+- Trophies were broken: every boot logged "sceNpTrophyGetTrophyInfo failed: status = 0x80551605" and nothing was
+  ever unlocked. The HLE wrote SceNpTrophyGameDetails host-endian: numTrophies 32 read as 0x20000000; PAIN's
+  registration thread (0x14271C -> 0x1423DC; trophy object = [[toc-0xD14]+0x43C], context at +0x1F4, handle at
+  +0x1F8) sized its per-trophy table as numTrophies * 8 = 0 bytes and its GetTrophyInfo loop trampled the heap, its
+  own context field included -> INVALID_CONTEXT, teardown (DestroyHandle), every later trophy call failed.
+- sceNpTrophy rewritten where it matters: the real set is read from /dev_bdvd/PS3_GAME/TROPDIR/NPWR00196_00/
+  TROPHY.TRP (TROPCONF.SFM: 29 trophies, 4 gold, 8 silver, 17 bronze, none hidden, no platinum; TROP.SFM / TROP_02
+  fr / 03 es / 04 de / 05 it: names and details, UTF-8); GetGameInfo / GetTrophyInfo write the guest structs
+  big-endian with the firmware layouts (0x498 / 20 / 0x488 / 16 bytes, CellRtcTick timestamps); the error codes are
+  the firmware's 0x800229xx (the game compares HIDDEN 0x80022913); UnlockTrophy queues a notification and awards a
+  platinum when a set has one. Unlocks persist in work\gamedata\trophies\NPWR00196.json (as before).
+  Now: no trophy error at boot, "trophy pack NPWR00196_00: 29 trophies".
+- Overlay: F2 opens the trophy list (rsx_d3d12_backend.c, same GDI -> D3D12 path as F1): title, n/29 and %, counts
+  per grade, progress bar, 6 rows a page (icon from the TRP -- greyed while locked --, name, unlock date or
+  "Locked", grade, description), arrows / PgUp / PgDn / Home / End, F2 / Esc close. An unlock shows a PS3-style
+  notification top right for 5 s (icon, "Trophy unlocked", grade, name), one at a time, held while a panel is open.
+  Texts follow the overlay language (F1 setting, Auto = Windows). Icons are decoded by the port's WIC hook
+  (g_rsx_png_decode = pain_png_decode, pain_mods.cpp). TROPHY_TOAST_TEST=<id>:<s> shows a notification <s> s in
+  (no unlock); work\trophy760.ps1 drives the check (PrintWindow grabs, F2 / PgDn posted to the window).
+- Not verified yet: a real unlock in play (no trophy is quick to earn).

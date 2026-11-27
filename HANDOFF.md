@@ -416,3 +416,11 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   SoreSpots (voir NOTES).
 - Reste ouvert : mode lent (4 fois sur ~120 runs, jamais vu machine au repos depuis 01:55), léger dépassement de
   rayures au bout du train en 60 FPS.
+
+## Matinée du 27 nov. — trophées, F2, sauvegardes, release
+- Release publiée : v0.760-2026.11.27 (correctif du blocage, cache de shaders, notes en français).
+- Sauvegardes vérifiées : sauvegarde automatique à la sortie d'un niveau (thread Pain_Auto_Save).
+- Trophées réparés (HLE sceNpTrophy : vraie liste du TROPHY.TRP, structures big-endian, vrais codes d'erreur) ;
+  F2 = liste des trophées (traduite, icônes), notification PS3 en haut à droite à chaque déblocage. Détails dans
+  NOTES.md, section « Trophies, F2 trophy list, saves ». Test : `work\trophy760.ps1`.
+- Pas encore vu : un vrai déblocage en jeu. La release publiée ne contient pas encore les trophées.
