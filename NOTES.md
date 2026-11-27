@@ -1955,3 +1955,39 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
     persistent policy-module contexts.
   * func_005A8E68 (the 07.60 handle check) is 3.8 % of the main thread, the rest of its profile is flat.
 - Tools: work\ab_summary.py, work\prof_classes.py, work\prof_global.py, cpuab760.ps1 EXE=.
+
+## Known-defect pass (27 Nov, night): Museum FreePlay3, first-frame textures, train streak
+### 1. Museum FreePlay3 (Kenneth), 50-60 ms frames: game side, NOT fixed
+- Tools: `work\musprof.ps1 -Name x [-Trace] [-Secs n] [-Env @{}]` (Museum FreePlay3 / Kenneth, aimed throws during the
+  window, PAIN_PROF or PS3_FTRACE `L2:` + per-thread CPU), `work\musab.ps1 -Configs @{a=@{};b=@{VAR='v'}}` (interleaved A/B,
+  frames > 34 ms from the FLIP_REQ instants), `work\prof_incl.py` (inclusive share per function on PAIN_PROF_DEPTH
+  chains), `work\prof_leaf_under.py` (leaf symbols under one guest function).
+- The scene: 3,300-4,000 draws, 6-7 M verts, process CPU ~450 %. PERF: render_frame 1-4 %, guest 96-99 %, tex/srv/pso
+  ~0. So the renderer / backend is not the cost.
+- Timeline (`ft_heavy_sites.py`, `ft_frame.py`, 93 frames >= 44 ms of 344): a heavy frame is 57 ms = the main thread
+  RUNNING 35 ms (guest PPU code, normal heavy frames of Downtown: 10 ms) + 15 ms on the Havok event queue
+  (sc130@0x52450C) + 5 ms of usleep polls. The frame is two serial phases: a Havok SPU batch (job-203 lanes and the Havok
+  pool 70-100 % busy for ~15 ms, the main thread waiting) and then ~29 ms of main-thread PPU code with the SPUs idle.
+- Main-thread profile (PAIN_PROF_DEPTH): flat, 36 % inclusive under the recursive Havok dispatcher func_00530F60 /
+  func_0052E5C0 (hkp world step, 0x52xxxx-0x56xxxx), hottest leaf func_0054B7C0 7 % of the busy samples, then
+  func_0015C184 / func_0050C504 3 % each; runtime helpers (vm_write32, ps3_indirect_call_impl, vmx_*) < 6 % in all. No
+  hot spot to fix: it is Havok with a lot of rigid bodies on both the PPU and the SPUs.
+- Knobs tried (4 interleaved runs of 20 s, mean frame / frames > 34 ms of ~500): base 40.7 / 37.8 ms, 205 / 204;
+  PAIN_MAIN_PRIO=1 38.2 / 39.9 ms, 198 / 234; PAIN_PLACE_NEW=1 38.0 / 38.3 ms, 194 / 208. All inside the noise; nothing
+  kept. Remaining lever = the PPU lift's generated code / the SPU lift (structural, see "Two more MainSpurs host lanes").
+
+### 2. First frame of a level: texture creation 157-249 ms -> 33-35 ms (placed resources)
+- Every new guest texture was a committed resource (a video-memory heap of its own, ~0.4-0.7 ms). Now `tex_pool_alloc`
+  (rsx_d3d12_backend.c, after `s_d3d`): first-fit free lists over default heaps of TEX_HEAP_MB (64, created on demand,
+  ALLOW_ONLY_NON_RT_DS_TEXTURES | CREATE_NOT_ZEROED), textures are `CreatePlacedResource`d in them (4 KB placement for
+  textures <= 256x256 when the runtime accepts it). A block freed by a replaced texture is reused FRAME_COUNT + 2
+  presents later and the new texture gets an aliasing barrier. Bigger than a heap / any failure: the old committed path.
+  TEX_HEAP_MB=0 disables. Log: "[D3D12] texture heap n: 64 MB (pool .., .. in use)".
+- Measured with `work\firstframe.ps1` (Museum FreePlay3, the FI-LATE line of the level's first frame, 3 runs each):
+  before: create 199 / 249 / 157 ms for 364 textures, frame 1558 / 890 / 751 ms (second frame, 149 textures: 255 / 62 / 58 ms
+  of creation); after: create 34 / 35 / 33 ms, frame 626 / 627 / 626 ms (second frame: 2.3 ms of creation, 100 ms).
+  What is left in the first frame: 45 PSOs, the game's own loading, and ~19 ms of per-texture upload buffers once the
+  48 MB-per-frame upload ring is full (kept: a bigger ring costs 4x the upload memory).
+- Checks: boot_stress 4/4 healthy, menu capture identical (only the FPS counter differs), Downtown level capture: the
+  only differences are animated props (police car, dog: the faster load shifts the animation phase; old vs old is
+  bit-identical), 40 s of aimed throws in Museum FreePlay3 without a problem.
