@@ -214,8 +214,12 @@ L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
 ## 6. Prochaine étape recommandée
 Mesurer chaque changement avec la trace calée sur le niveau (§3/§4), sur 2 runs.
 
-Objectif restant : **~0,7 ms sur la frame de la vue lourde** (34,0 → 33,3 ms). Mesurer toujours sur machine
-au repos : une appli lourde en parallèle (Le Comptoir) fait monter la frame à ~40 ms et noie les A/B.
+**Mise à jour du 27 nov. (soir, passe CPU) :** sur machine au repos, la vue lourde tient déjà le plafond de
+33,3 ms (frame moyenne 33,3 ms, ~1 % des frames > 34 ms, le fil principal ne CALCULE que ~10 ms par frame, le reste
+est l'attente du limiteur vblank). Le « 34,0 ms » ci-dessous date d'avant les gains du 28 oct.-27 nov. ou d'une
+machine occupée. Un gain CPU ne se voit donc plus sur la frame moyenne : le banc sensible est le banc CHARGÉ
+(6 boucles CPU parasites, `ab760.ps1` + `ab_summary.py`, voir NOTES « CPU pass: the lock-line lock... »).
+Mesurer toujours sur machine au repos hors banc chargé : une appli lourde en parallèle (Le Comptoir) noie les A/B.
 
 Bilan de la frame lourde : ~16 ms sur 34 sont le thread principal qui ATTEND le SPU (spin `func_0092A480`
 ~5 ms, polls usleep 0x1B8948/0x89A0B0/0x19F2EC ~4,7 ms, file 4 Havok ~6 ms). Le levier reste la vitesse
@@ -437,3 +441,27 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   `work\trailer\assemble.ps1` à partir des séquences `record_clips.ps1` et des cartons `make_cards.ps1`
   (vidéos non versionnées). Free Roam : prototype partiel poussé (inactif sans PAIN_FREEROAM=1), voir
   `work\free_roam_study.md` ; pas encore jouable (objet joueur/caméra non trouvés).
+
+## Soirée du 27 nov. — passe CPU : le verrou des lignes réservées (détails : NOTES « CPU pass: the lock-line lock... »)
+- Trouvé : ~50 000 stores PPU par frame passaient par le chemin lent « ligne réservée par un SPU » (le marquage
+  d'une ligne est définitif), ~330 cycles chacun (verrou global + parcours de ~30 contextes SPU + des 24 contextes
+  PPU) ; 91 % sur UNE ligne guest (0x00EB6200, descripteurs de jobs écrits par `func_000EDD10`, fil PPU 3, que les
+  SPU PUTLLC aussi) et ~9 % seulement avec un vrai détenteur de réservation.
+- Corrigé (ps3recomp `spu_coherency.c/.h`, `ppu_loader.cpp` VM_WRITE_COH) : table dense de contextes + filtre à
+  compteurs par ligne (`g_spu_coh_held`), notify en O(1) ; store PPU sans verrou ni notify sur une ligne marquée
+  mais sans détenteur (store, barrière, relecture du filtre : le SPU publie son compteur avant de copier la ligne) ;
+  déverrouillage en simple store release. Coût d'un store PPU 334 → 154 cycles (ligne détenue).
+- Gain : banc au repos, frames > 34 ms 1,8 % → 0,8 % ; banc CHARGÉ (6 parasites) frame moyenne 36,1 → 35,2 ms,
+  frames > 34 ms 48 % → 41 %, > 40 ms 12,5 % → 8,6 % ; CPU du process à 30 FPS inchangé (~475 %).
+- Gardés sans gain mesurable : acquittement d'événements SPU sans verrou (`SPU_WrEventAck`), cache d'empreinte des
+  images SPU des tâches Havok (`SPU_FP_CACHE=0` le désactive).
+- Abandonnés : seuil de spin du verrou 256 au lieu de 4096 ; usleep sous la ms sans `SwitchToThread` (chargé : 35,2
+  contre 34,9 ms). Non faits (< 1 % du CPU chacun) : voir la liste dans NOTES (boucle de drain, mfc_for, mémo des
+  branchements indirects des tâches, double `spu_mfc_release`).
+- Validation : > 40 démarrages jusqu'au niveau, menu principal et capture du niveau OK (0,6 % de pixels différents,
+  que des boîtes d'animation), `matrix760.ps1` 3 cartes à 30 FPS et 2 cartes à 60 FPS équivalent à l'ancien exe
+  (60 FPS : 4 images tardives sur 600 des deux côtés), `repain_settings.ini` et `work\shadercache` inchangés.
+- Outils : `work\ab_summary.py` (frames > 34 ms, moyenne, des runs `ab760`), `work\prof_classes.py` et
+  `work\prof_global.py` (profil par classe de threads / par catégorie), `cpuab760.ps1` accepte `EXE=`.
+- Reste : « mode lent » non expliqué (vu 1 fois sur ~45 runs du nouvel exe, sous charge) ; images longues rares
+  (24-27 ms de calcul principal + 6-8 ms sur la file d'événements Havok, 1-3 % des images).

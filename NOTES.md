@@ -1888,3 +1888,67 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Museum FreePlay3's 50-60 ms frames (3,800 draws) are game side: render_frame ~4 %, guest ~96 %.
 - Trailer material: work\trailer\record_clips.ps1 (REPAIN_RECORD per map, 60 FPS, 2K -> 720p) and make_cards.ps1
   (title cards); the clips and cards themselves are not committed.
+
+## CPU pass: the lock-line lock, one hot guest line, what did NOT matter (27 Nov, evening)
+- Starting point (idle-ish machine, 07.60 Downtown standing view, ~21 M verts, `work\ab760.ps1`): the heavy view
+  already holds the 33.3 ms vblank cap -- mean frame 33.3 ms, 1.8 % of frames > 34 ms (4 runs), main thread
+  RUNNING only ~10.4 ms a frame (the rest is the sem-2 limiter wait, ~18 ms, + ~3 ms on the Havok event queue
+  sc130@0x52450C + ~2 ms of usleep polls). The "34.0 ms / ~0.7 ms to find" of the earlier sessions was measured
+  on a busier machine / before the 28 Oct-27 Nov work. So on an idle machine the frame time cannot move any more
+  (it is the limiter); what a CPU change buys is headroom -- fewer missed frames, and more so under load.
+  `work\ft_heavy_sites.py <trace> 34.3` on the rare long frames (1-3 %): main running 24-27 ms, 5.6-8.4 ms on the
+  Havok event queue (game side, not understood).
+- Measuring a CPU change honestly: process CPU of a 30 FPS-locked run is flat to +-1 % (`work\cpuab760.ps1`, now
+  takes `EXE=` per config like ab760), and the frame time is capped. The sensitive bench is LOADED: 6 busy-loop
+  processes (scratchpad `burn.ps1`: `while($true){}` x6, ~6 of the 16 logical CPUs, Steam-Deck-like pressure) +
+  `ab760.ps1 -Rounds 4` per config, summarised by the new `work\ab_summary.py <names>` (mean frame, % > 34 ms,
+  % > 40 ms from the FLIP_REQ instants). Run-to-run noise there is ~+-0.3 ms on the 4-run mean.
+  `work\prof_classes.py` / `work\prof_global.py <prof> <map> <cpu.csv>`: PAIN_PROF samples grouped by thread class
+  (job 203 lanes, MainSpurs lanes, Havok pool, main, RSX, replay) / by SPU-runtime vs lifted SPU code vs PPU guest,
+  weighted by each thread's OS CPU.
+- FOUND: ~50 000 PPU stores a frame took the lock-line slow path (a guest line an SPU ever GETLLAR'd stays marked
+  in the sticky bitmap forever), ~330 cycles each (rdtsc, PAIN_COHSTAT build): the global spinlock + a walk over ~30
+  registered SPU contexts (malloc'd list, each context's cache line owned by another core) + a walk over the 24
+  PPU contexts. 91 % of them are ONE guest line, 0x00EB6200 (PPU thread 3, `func_000EDD10` = the job-descriptor
+  writer, 7 stores a call; SPU image 2 PUTLLCs the same line ~12k/s), and only ~9 % of the stores found a context
+  that currently holds a reservation on their line. Profile before: main thread `spu_coh_notify_write` 5.6 % +
+  `ppu_resv_break_line` 2.4 % + `spu_lockline_lock` 2.3 % of its running samples; Havok pool `spu_lockline_lock`
+  8.8 %, job-203 lanes 1.8 %.
+- Fixes (ps3recomp\runtime\spu\spu_coherency.c/.h, ppu\ppu_loader.cpp VM_WRITE_COH):
+  * the registered contexts are a dense slot array (no malloc, per-thread slot hint) + a COUNTING FILTER
+    (`g_spu_coh_held[4096]`, hashed by line) of the line each slot last reserved (never cleared on PUTLLC: a
+    superset of the live reservations; resv_ea/resv_valid are only set by GETLLAR right after spu_coh_reserve).
+    spu_coh_notify_write(_except) = one count lookup; only a hit does the old exact check.
+  * PPU plain store to a marked line nobody holds: no lock, no notify -- store, full fence, re-read the filter; if a
+    GETLLAR published a count in between, take the lock and notify. Dekker-style: the SPU publishes with a locked
+    add BEFORE it copies the line, so either its copy contains the store or the PPU sees the count. A PPU thread
+    preempted between the first filter read and the store is the only hole (PUTLLC compare/commit window), ~1e-6/h.
+    Plain PPU stores to marked lines no longer call ppu_resv_break_line (it was a side effect of sharing the
+    notify; the general plain-store break, PPU_RESV_STORE, is off by default anyway). SPU-originated writes and
+    stwcx still do.
+  * spu_lockline_unlock: plain release store instead of a locked exchange (x86 TSO).
+  * PPU store cost 334 -> 154 cycles (rdtsc, held-line path, with the instrumentation's own overhead); the new
+    lock-free path was not timed separately.
+  Result: idle bench missed frames > 34 ms 1.8 % -> 0.8 %, > 40 ms 0.2 % -> 0 (4+4 runs, small sample);
+  LOADED bench mean frame 36.1 -> 35.2 ms, missed > 34 ms 48 % -> 41 %, > 40 ms 12.5 % -> 8.6 % (4+4 runs, all four
+  new runs better than all four old ones; repeat of the new build: 35.5, 35.3, 34.9 ms). Process CPU at 30 FPS: no
+  measurable change (475 -> 473 %). over 40 boots to the level on the new build; the "slow mode" (21-23 FPS for a whole run) was seen once in ~12 runs
+  of the old build and once in ~45 of the new one (a SPU_LOCK_SPINS=256 test under load) -- not conclusive either way.
+- Also kept, neutral within noise (kept because free and safe): SPU_WrEventAck without the global lock (every
+  event_status producer now ORs atomically, the ack ANDs atomically); a (address, size) -> fingerprint cache with a
+  byte-for-byte copy compare in front of the serial FNV of the whole SPU image that every Havok task dispatch
+  re-hashed (SPU_FP_CACHE=0 disables). cpuab: -0.5 % CPU each, loaded bench: same 35.5 ms.
+- Tried, measured, dropped: spin threshold of the lock 4096 -> 256 pauses (same frame time, one slow-mode run);
+  sub-millisecond guest usleep spinning without SwitchToThread (loaded: 35.2 vs 34.9 ms, slightly worse).
+- Looked at, not done (each < 1 % of the process CPU in the profile, below what the benches can resolve):
+  * SPU runtime overhead is ~18 % of the running CPU (0.36 of ~2 cores in the profile): spu_run_with_halt (the
+    inlined SPU_DRAIN hop loop; `spu_tailret_enabled()` is an out-of-line call per hop), spu_wrch 2.4 %,
+    spu_take_interrupt 1.5 %, mfc_submit/mfc_do_transfer 1.3/1.2 %, spu_rchcnt 1.0 %, indirect branch slow path
+    0.9 % (its memo only covers WWS policy-module jobs, not taskset tasks), mfc_for (s_mfc_gen is bumped by every
+    spu_mfc_release, which also runs twice per lifted job -- a no-op lookup under the exclusive lock the 2nd time).
+    Lifted SPU code is 51 % of the running CPU, led by the native j203 loops (l10900 5.2 %, l10660 3.2 %).
+  * Main thread waits (sc130@0x52450C, usleep@0x523954 / 0x1086A0): the sub-ms usleeps are precise (QPC spin), they
+    are real waits for the SPU batches. mfc slot churn is per Havok task only (~25 / frame), job-203 lanes run in
+    persistent policy-module contexts.
+  * func_005A8E68 (the 07.60 handle check) is 3.8 % of the main thread, the rest of its profile is flat.
+- Tools: work\ab_summary.py, work\prof_classes.py, work\prof_global.py, cpuab760.ps1 EXE=.

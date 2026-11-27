@@ -3,8 +3,9 @@
 param([hashtable]$Configs, [int]$Rounds = 1)
 foreach ($r in 1..$Rounds) { foreach ($k in ($Configs.Keys | Sort-Object)) {
     $n = "cab_${k}_$r"; $e = @{ PERF = '1' }
-    foreach ($v in $Configs[$k].Keys) { $e[$v] = $Configs[$k][$v] }
-    & E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000 -Env $e | Out-Null
+    $x = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe'   # EXE=<path> in a config: another build
+    foreach ($v in $Configs[$k].Keys) { if ($v -eq 'EXE') { $x = $Configs[$k][$v] } else { $e[$v] = $Configs[$k][$v] } }
+    & E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme Downtown -Challenge FreePlay -Name $n -Settle 15 -Keep -Press 0x4000,0x0000,0x4000 -Env $e -Exe $x | Out-Null
     Start-Sleep 3
     $pid2 = [int](Get-Content E:\GAMES\PainRecomp\work\live.pid); $pr = Get-Process -Id $pid2 -ErrorAction SilentlyContinue
     if (-not $pr) { "${k}#${r}: process gone"; continue }
