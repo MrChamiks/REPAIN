@@ -16,6 +16,9 @@ function Card-Clip([string]$name, [double]$secs) {
 }
 $seg = @()
 $seg += Card-Clip 'c01_intro' 4.0
+$seg += "clip_menu.mp4,54.2,3.3"     # title screen
+$seg += "clip_menu.mp4,59.5,2.5"     # main menu
+$seg += "clip_menu.mp4,70.5,5.5"     # theme select, browsing
 $seg += "clip_Downtown.mp4,34,7"
 $seg += Card-Clip 'c02_dx12' 2.5
 $seg += "clip_MovieLot.mp4,41,8"
