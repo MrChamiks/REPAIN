@@ -1,5 +1,5 @@
 """gh_release.py <tag> <title> <notes.md> <asset>... -- create a GitHub release on MrChamiks/REPAIN at main and upload
-the assets (no gh CLI needed). Authenticates with the credential git already uses for github.com (git credential
+the assets (no gh CLI needed); an existing release gets the title and notes too. Authenticates with the credential git already uses for github.com (git credential
 fill); the token is never printed. An existing release with that tag is reused (assets of the same name replaced)."""
 import json, os, subprocess, sys, urllib.request, urllib.error
 
@@ -23,7 +23,10 @@ def api(method, url, body=None, headers=None, data=None):
 
 try:
     rel = api('GET', f'https://api.github.com/repos/{REPO}/releases/tags/{tag}')
-    print('release exists:', rel['html_url'])
+    # an existing release takes the given title and notes too
+    rel = api('PATCH', f'https://api.github.com/repos/{REPO}/releases/{rel["id"]}',
+              {'name': title, 'body': open(notes_path, encoding='utf-8').read()})
+    print('release exists (title and notes updated):', rel['html_url'])
 except urllib.error.HTTPError as e:
     if e.code != 404: raise
     rel = api('POST', f'https://api.github.com/repos/{REPO}/releases',
