@@ -424,3 +424,12 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   F2 = liste des trophées (traduite, icônes), notification PS3 en haut à droite à chaque déblocage. Détails dans
   NOTES.md, section « Trophies, F2 trophy list, saves ». Test : `work\trophy760.ps1`.
 - Pas encore vu : un vrai déblocage en jeu. La release publiée ne contient pas encore les trophées.
+
+## Après-midi du 27 nov. — tous les modes en 30/60 FPS, 2K (détails : NOTES « Every game mode at 30 and 60 FPS »)
+- `work\modes760.ps1` : 45 modes × 30/60 FPS, résultats dans `work\modes760.log`.
+- Corrigé : gels de MovieLot / TRAUMA / CallTheShot (MAX_DRAWS 16384), à-coups 60 FPS des scènes légères
+  (hystérésis de l'interpolation), descripteurs de textures qui écrasaient ceux d'autres dessins, coût des SRV
+  (cache), interface (score, chrono, textes) tenue à N dans l'image intermédiaire.
+- Restent ouverts : PAINball (2 arrêts de ~360 ms à chaque changement de tour, côté jeu), Museum FreePlay3
+  (images à 50-60 ms, côté jeu), première image d'un niveau (création de ~300 textures, 200-300 ms), Bowling solo /
+  Darts / Fortress / SmashLab à vérifier par les vrais menus, modes Move injouables.

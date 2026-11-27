@@ -21,8 +21,9 @@ arrows = d-pad, Z / X / A / S = cross / circle / square / triangle, Q / W = L1 /
 Enter = START, Tab = SELECT.
 
 **F1** in game opens the settings overlay: internal resolution (x1 to x4), 60 FPS frame interpolation, vertical
-sync, FPS counter, game language (English, Français, Deutsch, Español, Italiano). Settings are saved in
-`work\repain_settings.ini`, saves in `work\gamedata`, the log in `work\last_run760.log`.
+sync, FPS counter, game language (English, Français, Deutsch, Español, Italiano). **F2** opens the trophy list.
+Settings are saved in `work\repain_settings.ini`, saves in `work\gamedata` (trophies in `work\gamedata\trophies`),
+the log in `work\last_run760.log`.
 
 ### What you get
 - The last title update (07.60): every theme (Downtown, Amusement Park, Gym, Movie Lot, Area 51, Fortress,
@@ -31,13 +32,20 @@ sync, FPS counter, game language (English, Français, Deutsch, Español, Italian
   Princess, Fluffer, Fannie, Squadder, Chile, Maxine, Hilde, Creepie, the Cowboy, Souxie, Ivan Tojakov, Ao no Kutsu,
   the Mime, the Elf, Smooth Jarvis, the Museum and Ski Area themes, Speed Oocher...
 - Every main-menu mode unlocked from the start (`PAIN_NO_UNLOCK=1` keeps the game's own rule).
-- 60 FPS by frame interpolation, with per-object motion vectors (characters, the catapult, debris).
+- The game's own progression: scores, statistics, unlocked characters and outfits, saved as on the console
+  (autosave when a level ends).
+- Trophies: the 29 PAIN trophies, unlocked in play, with a PS3-style notification and the **F2** list (icons,
+  grades, unlock dates, progress), in the game's language.
+- Local multiplayer, 2 to 4 players: pass the pad, or one XInput pad each.
+- 60 FPS by frame interpolation: the scenery is interpolated with the camera's motion, moving characters and
+  objects are shown sharp, as the game drew them.
 - Texture replacements: `work\mods\textures.txt` (`<hash> <png>`; `PAIN_TEX_LIST=1` logs the hashes).
 
 ### Known issues
 - PlayStation Move modes need a Move controller: not playable.
-- A rare renderer stall (the image freezes while the game runs on). If it happens, wait 30 s before closing:
-  the game writes a diagnostic to `work\` (`stall_prof_*.txt` and the log) that helps fix it.
+- Online play is closed (no PSN servers); everything else is offline anyway.
+- If the image ever freezes while the game runs on, the game writes a diagnostic to `work\` (`stall_prof_*.txt`
+  and the log) after 30 s; a freeze at boot makes the launcher start the game again.
 
 ## Repository
 

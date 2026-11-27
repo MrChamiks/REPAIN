@@ -3,14 +3,18 @@
 # for the level script, screenshot the START view (work\auto760_<Name>\shot.png) and, with -Cap, RSX-capture it.
 param([string]$Theme = 'Axe', [string]$Challenge = 'FreePlay', [string]$Name = 'last', [hashtable]$Env = @{},
       [switch]$Cap, [switch]$Keep, [switch]$Shot, [int]$Settle = 25, [int[]]$Press = @(), [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe',
-      [string]$Character = 'Jarvis', [string]$Solution = 'scene_PS3Solution/Solution.chl')
+      [string]$Character = 'Jarvis', [string]$Solution = 'scene_PS3Solution/Solution.chl',
+      [string]$Mode = 'SinglePlayer', [string]$Character2 = '')
+# -Mode MultiPlayer -Character2 <c>: a two-player level (the autorun's Character2= key; the game then reads the
+# challenge's MPData)
 # -Solution: the level's file under its challenge folder (Area51 has only scene_PS3Data/levelData.chl)
 # -Character: the autorun's Character= key (the game loads Art/Characters/Models/<c>/<c>_PS3Data/<c>)
 # -Press: pad masks sent (4 s apart) once the level script runs, before the screenshot (0x4000 = X)
 $work = 'E:\GAMES\PainRecomp\work'; $out = "$work\auto760_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$out\cap" | Out-Null
 $ar = 'E:\GAMES\PainRecomp\game\update760_install\autorun.txt'
-"Theme= $Theme`r`nChallenge= $Challenge`r`nSolution= Themes/$Theme/Levels/SinglePlayer/$Challenge/$Solution`r`nCharacter= $Character`r`n" |
+$c2 = if ($Character2) { "Character2= $Character2`r`n" } else { '' }
+"Theme= $Theme`r`nChallenge= $Challenge`r`nSolution= Themes/$Theme/Levels/$Mode/$Challenge/$Solution`r`nCharacter= $Character`r`n$c2" |
     Set-Content -NoNewline -Encoding ascii $ar
 $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad
 # test windows open on the other monitor without taking the focus (the user may be playing on the main one)
@@ -23,8 +27,9 @@ $p = Start-Process -FilePath $Exe -ArgumentList '"E:\GAMES\PainRecomp\game\EBOOT
      -WorkingDirectory $work -RedirectStandardOutput "$out\run.out" -RedirectStandardError "$out\run.err" -PassThru -NoNewWindow
 $p.Id | Set-Content "$work\live.pid"
 try {
-    $key = "${Theme}__SinglePlayer__$Challenge module_start"
-    for ($i = 0; $i -lt 40; $i++) { Start-Sleep 5; if (Select-String -Path "$out\run.err" -Pattern $key -SimpleMatch -Quiet) { break } }
+    # any level script (Theme__SinglePlayer__X, Theme__MultiPlayer__X, ...): the module the game picks is its business
+    $key = '\[pain-prx\] \w+__\w+__\w+ module_start'
+    for ($i = 0; $i -lt 40; $i++) { Start-Sleep 5; if (Select-String -Path "$out\run.err" -Pattern $key -Quiet) { break } }
     Start-Sleep $Settle
     foreach ($m in $Press) { ('0x{0:X4} 12' -f $m) | Set-Content -NoNewline $pad; Start-Sleep 4 }
     # The level waits on its loading screen for X and only then starts its script ("[coro] start"). On a busy

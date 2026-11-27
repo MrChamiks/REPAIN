@@ -3,7 +3,7 @@ Unzip them all into ONE folder (they share the layout of this repository) and ru
 
   REPAIN-760-1-programme.zip  PlayPain760.cmd, port\\build760\\PainRecomp.exe + the VC++ runtime DLLs, game\\EBOOT_0760.ELF,
                               game\\prx760_lifted\\ (level scripts), work\\mods\\ (logo / texture mods),
-                              work\\shadercache\\ (compiled shaders, warm from the test runs), LISEZMOI.txt
+                              work\\shadercache\\ (compiled shaders, warm from the test runs), README.txt
   REPAIN-760-2-disque.zip     game\\disc\\ without CacheData.pak and the PS3 firmware update (PS3_UPDATE)
   REPAIN-760-3-cachedata.zip  game\\disc\\PS3_GAME\\USRDIR\\CacheData.pak
   REPAIN-760-4-maj.zip        game\\update760\\ (the 07.60 update data, DLC licences included)
@@ -18,23 +18,23 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'work', 'release'
 os.makedirs(OUT, exist_ok=True)
 LIMIT = 2_000_000_000
 
-README = """REPAIN -- PAIN (PS3) recompile pour Windows x64, build 07.60
-=============================================================
+README = """REPAIN -- PAIN (PS3) recompiled for Windows x64, build 07.60
+============================================================
 
 Installation
-  1. Extraire les 5 fichiers REPAIN-760-*.zip dans le MEME dossier (ils se completent).
-  2. Lancer PlayPain760.cmd.
+  1. Extract all 5 REPAIN-760-*.zip files into the SAME folder (they complete each other).
+  2. Run PlayPain760.cmd.
 
-Configuration requise : Windows 10 ou 11 64 bits, carte graphique DirectX 12.
-Manette XInput (Xbox) ou clavier : fleches = croix directionnelle, Z/X/A/S = croix/rond/carre/triangle,
-Q/W = L1/R1, 1/2 = L2/R2, Entree = START, Tab = SELECT.
+Requirements: Windows 10 or 11 64-bit, a DirectX 12 graphics card.
+XInput (Xbox) controller or keyboard: arrows = d-pad, Z/X/A/S = cross/circle/square/triangle,
+Q/W = L1/R1, 1/2 = L2/R2, Enter = START, Tab = SELECT.
 
-En jeu, F1 ouvre les reglages : resolution interne (x1 a x4), interpolation 60 FPS, synchro verticale,
-compteur d'images, langue. Ils sont enregistres dans work\\repain_settings.ini, les sauvegardes dans
-work\\gamedata.
+In game, F1 opens the settings: internal resolution (x1 to x4), 60 FPS interpolation, vertical sync,
+FPS counter, language. F2 opens the trophy list. Settings are saved in work\\repain_settings.ini, saves in
+work\\gamedata (trophies in work\\gamedata\\trophies).
 
-Les licences des DLC sont incluses (personnages, tenues, Musee, Speed Oocher...).
-Le journal du jeu est ecrit dans work\\last_run760.log.
+The DLC licences are included (characters, outfits, Museum, Speed Oocher...).
+The game's log is written to work\\last_run760.log.
 """
 
 
@@ -56,7 +56,7 @@ def pack(name, parts, level=6):
         for rel, skip in parts:
             add_tree(z, rel, skip)
         if name.startswith('REPAIN-760-1'):
-            z.writestr('LISEZMOI.txt', README.replace('\n', '\r\n'))
+            z.writestr('README.txt', README.replace('\n', '\r\n'))
     size = os.path.getsize(path)
     print(f'{name}: {size / 1e9:.2f} GB' + ('  -- OVER THE 2 GB ASSET LIMIT' if size >= LIMIT else ''), flush=True)
 

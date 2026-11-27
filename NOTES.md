@@ -1828,3 +1828,47 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   (g_rsx_png_decode = pain_png_decode, pain_mods.cpp). TROPHY_TOAST_TEST=<id>:<s> shows a notification <s> s in
   (no unlock); work\trophy760.ps1 drives the check (PrintWindow grabs, F2 / PgDn posted to the window).
 - Not verified yet: a real unlock in play (no trophy is quick to earn).
+
+
+## Every game mode at 30 and 60 FPS, 2K (27 Nov, afternoon)
+- work\modes760.ps1: 45 modes (single player, multiplayer with Character2 = Kenneth) x 30 / 60 FPS at res_scale 2,
+  launches aimed high, verdict on the play only (OK / DROPS / SLOW / STALL / NOLEVEL), one line per run in
+  work\modes760.log. [FI-LATE] (PAIN_FI_STATS) now also gives the texture creation / decode time of a late frame.
+- MAX_DRAWS 8192 -> 16384. MovieLot's heaviest frames (debris + shadow passes) go up to ~16,000 draws; every draw
+  past 8192 was DROPPED, the display pass with them, so the flip had nothing to present: 0.1-3 s frozen images in
+  MovieLot (FreePlay2, Cratetastic) and the MP TRAUMA / CallTheShot rounds (4-6 s). Found with the new
+  [nodisp-flip] log (a flip whose batch has no display draw); draw_slot_free() now logs [draws-full] once per frame
+  if 16384 is ever exceeded. Cost: the per-draw constant buffer is 264 MB of upload memory.
+- FI on/off hysteresis: on at >= PAIN_FI_MIN_DRAWS (500), off after 8 frames under 125. Light scenes (Playground,
+  HotNCold, ClownToss: 450-600 draws) toggled the interpolation every few frames and each restart rebuilt the
+  present queue's slack: 90-140 ms hitches at 60 FPS only. [FI-ON] logs the transitions (with PAIN_FI_STATS).
+- Texture SRV slots (vp_upload_tex_slot) were written at heap slot 1 + ts (ts up to 2047), INSIDE the per-draw
+  windows (DRAW_SRV_BASE 32 + d * 16): a texture uploaded mid-prepass overwrote an earlier draw's unit with its own
+  2D view. Moved to TEX_SRV_BASE (after the windows). Possibly the "character turns grey" reports.
+- srv_write_ex keeps what each draw-window slot holds and skips identical writes (s_srv_gen bumped by every release
+  of a sampleable resource voids it; SRV_CACHE=0 off): ~85 % of the writes kept in a busy CallTheShot round, srv
+  0.15 -> 0.07 s/s, render_frame 0.32 -> 0.22 s/s; CallTheShot 30 FPS from 22-24 to a steady 30. PERF prints
+  "srv ... N written M kept".
+- HUD held at 60 FPS (PAIN_FI_HUDHOLD=1, default): PAIN draws its scene offscreen, copies it to the display with one
+  full-screen draw that samples it, then the HUD without a depth test. Those HUD draws go into FI_OV as still
+  objects (mv_pass mode 3: no depth test, identity motion), so fi_synth shows them as in N: the score digit was
+  smeared over the moving scenery in the midpoints. Also: a still pixel whose content changed (zero vector) shows N
+  from a much lower disagreement (band 0.06-0.2) instead of averaging old and new (timer digits doubled).
+  PAIN_FI_HUDDBG=<frame> lists the frame's last 160 draws.
+- Textures are created with D3D12_HEAP_FLAG_CREATE_NOT_ZEROED (fallback without): -10-15 % only; a level's first
+  frame still spends 200-300 ms creating ~300 textures (FI-LATE "create ..., of it upload buffers ...").
+- PS3_FTRACE now has the host presents (PRESENT, a = draws, b = 1 midpoint / 2 real after a midpoint), the fence
+  waits after them (GPU_WAIT) and the flip-path render_frame (GPU_ENCODE, a = draws, b = has display).
+  work\ft_presgap.py: present gaps, flip requests inside (regular = host's fault, none = the game's);
+  work\ft_gaps.py: per-thread blocked time during guest flip gaps.
+- Not the renderer:
+  - CrateShoot, SuckMode, Bombshell are PlayStation Move modes: without a Move the game reopens "connect the
+    motion controller" (cellMsgDialogOpen2) every frame, 24-27 FPS. Not playable anyway.
+  - PAINball (MP): two ~360 ms game stalls at every turn change (~20 s apart): the main thread runs ~180 ms of its
+    own code and waits ~120 ms on sc 130 @0x52450C (the Havok event queue) with the SPUs nearly idle. Open.
+  - Museum FreePlay3 (Kenneth): many 50-60 ms frames at 30 and 60, game side. Open.
+  - PAD_FILE (the test driver's input file) can block cellPadGetData 120-220 ms (fopen/truncate under the
+    antivirus): test-only; "[cellPad] slow GetData" says which part was slow.
+- NOLEVEL / STALL in the autorun: Downtown Bowling (single player: level script runs, 2D screen only, an SPU
+  halted after 256 identical DMAs), Darts (null reads, no level script), Fortress, SmashLab, MP Museum Fortress
+  (level script never starts). Not yet tried through the real menus.
