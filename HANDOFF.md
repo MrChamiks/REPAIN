@@ -397,3 +397,19 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   - Correction : le « mode lent » est revenu avec seulement Firefox actif → c'est un état dans lequel ~1 run sur 7
     tombe, pas seulement de la contention externe. À attraper avec `slowhunt760.ps1`. Un blocage du rendu au boot
     (déjà connu, relancé par le watchdog) a aussi été vu : `work\auto760_rmdt_1\run.err`.
+
+## Nuit du 26 au 27 nov. (autonome, l'utilisateur dormait) — détails : NOTES « Night of 26-27 Nov »
+- Demande : 30 FPS stables sur plusieurs cartes et personnages (en lançant le perso), puis 60 FPS stables, sans
+  artefacts.
+- **30 FPS** : `work\matrix760.ps1` (carte × personnage, lancers visés). ~30 runs sur 9 cartes et 10 personnages :
+  toutes les tranches ≥ 29,2 FPS en jeu, sauf la transition de début de niveau et les premières compilations de
+  shaders (le cache `work\shadercache` est désormais livré dans la release).
+- **60 FPS** : retards visibles (> 50 ms) 0 à 3 par 900 images en jeu.
+  - `PAIN_FI_OBJHOLD=1` (défaut) : les objets en mouvement sont montrés tels quels dans l'image intermédiaire, plus
+    de membres déchirés ;
+  - `PAIN_FI_CAMTRUST` 0,6 → 2,0 : le sol de Gym n'est plus massacré au lancement.
+- **Blocage du rendu** : attrapé plusieurs fois (le jeu cesse de demander des flips au boot). Le watchdog ne le voyait
+  pas ; corrigé (images figées = blocage → rapport `[stuck]`/`[stuck-d3d]` + relance au boot). Cause racine ouverte.
+- Personnages en autorun : noms internes (`AndyDick`, `KatoSan`…), pas les noms de dossiers. Area 51 : solution sous
+  SoreSpots (voir NOTES).
+- Reste ouvert : cause du blocage, mode lent (~1 run sur 15–20), léger dépassement de rayures au bout du train.

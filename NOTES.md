@@ -1736,3 +1736,50 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
     level (module_start, [coro] start). PlayPain760.cmd's watchdog restarts that case (exit 75). work\auto760_rmdt_1
     holds its run.err (no stall_prof: the run was killed after 8 s).
 
+## Night of 26-27 Nov: maps x characters at 30 FPS, the 60 FPS mode, the renderer stall
+- Tools: `work\matrix760.ps1 -Scenarios 'Theme/Challenge/Character[/solution]',... [-Secs] [-Env] [-Tag]` (autorun
+  into the level, START, then an aimed launch every 5 s -- d-pad LEFT/RIGHT/UP held 0.2-1.2 s, then X -- PERF
+  windows after the level script started; verdict OK / DROPS / SLOW / STALL / NOLEVEL; 60 FPS lateness in play
+  with PAIN_FI_STATS; also appended to work\matrix760.log). autorun760 -Character / -Solution. `work\shots760.ps1`
+  (an RSX capture per scenario -> PNG), `work\fiseq760.ps1` (PAIN_FI_SEQ: the presents as displayed, mid / real,
+  around a launch), `work\stallhunt760.ps1`.
+- Autorun names: Character= takes the game's internal name (Jarvis, Kenneth, Elvira, Luchador, Sumo, FatPrincess,
+  Monster, AndyDick, KatoSan -- not the Art folder names Andy_Dick / Kato_San, which load no model and leave the
+  level without its scene). Area51's levels have no scene_PS3Solution: their solution is in SoreSpots
+  (`Area51/FreePlay/<char>/../../../../SoreSpots/Levels/SinglePlayer/FreeplayArea51/scene_PS3Solution/Solution.chl`).
+  MovieLot / Museum FreePlay open on a "Catapultes multiples" help page (X continues).
+- 30 FPS, ~30 runs over Downtown (FreePlay 1-3), Hurt Falls, Amusement Park (1-2), Gym (1-2), Movie Lot (1-2),
+  Museum (1-2), Ski Area, Area 51, with Jarvis, Kenneth, Elvira, Luchador, Sumo, Fat Princess, Monster, Andy Dick,
+  Kato-San, aimed launches for 30-40 s: every 20-frame window >= 29.2 FPS in play once the shaders are compiled.
+  What is left: the level-start transition window, and first-ever shaders (a PSO miss is ~0.75 ms -- decompile
+  0.09, D3DCompile from the disk cache 0.11, CreatePSO 0.56, PSO_TIME=1 -- but a first D3DCompile is 10-40 ms; 15
+  of them = a 26 FPS window). make_release.py now packs work\shadercache (DXBC is hardware independent, keyed by
+  the HLSL): a player starts with this machine's ~2000 compiled shaders. One Axe window at 23.9 (37.8M vertices,
+  the vertex-fetch worker saturated) did not come back in 3 more Axe runs.
+- 60 FPS (interp on, vsync on, PAIN_FI_STATS, gameplay blocks only): 0.2-1.3 % of the real frames arrive 37-50 ms
+  apart (absorbed by the present queue's ~50 ms slack), 0-3 per 900 later than 50 ms. [FI-D] (DXGI frame
+  statistics) is meaningless in the test windows (unfocused, DWM-composed, second monitor: queue 114-162).
+- 60 FPS image: Jarvis' feet and hands came out torn or missing in the midpoints (fiseq dumps): swinging limbs move
+  on an arc, the SPU re-culls skinned meshes (no vertex history), parts like the shoes do not pair across frames,
+  and where the two warped samples agreed on the background nothing fell back. PAIN_FI_OBJHOLD (default 1):
+  fi_camv tags the pixels where N has a moving object (FI_OV) with 64000 and gives no other pixel an object
+  vector; fi_synth shows N there as it is (blue in PAIN_FI_OVDBG). Characters, the train, the worker are sharp
+  (30 FPS motion), the scene around them interpolated. Tried first and left off: PAIN_FI_OBJDIS (a lower
+  disagreement band on object pixels; falling back to N at x lost the feet, to N along the vector left them ragged).
+- Launch (camera jolt): the gym floor's logo came out garbled in the midpoint; the camera vectors were right
+  (PAIN_FI_CAMTRUST=5 made it clean; PAIN_FI_CAMDBG=1 prints per real frame whether they are on) but lost to the
+  block matching. CAMTRUST default 0.6 -> 2.0: paired eval in flight Downtown -1.4 %, Gym -4.2 %, Axe -0.2 %
+  (5.0: Axe +4 %, the foliage). [FI-SEQ] lines now name each dumped present's frame.
+- The renderer stall, caught ~8 times tonight (4 in a row in one series, 2 of 4 fiseq runs in 60 FPS, none in
+  20+ other boots: it comes in bursts): early in the boot the guest stops requesting flips (cellGcm flip count
+  frozen) while its draws keep coming; the walker records them, the per-frame vertex ring fills (VBFULL path:
+  getenv on every draw, now cached) and everything after is dropped; PERF lines stop; the replay thread idles.
+  The watchdog never fired (it needed >= 10 guest flips a second). Now: 'flowing' also counts the backend's
+  presents, and 30 s with no flip and no present at all counts as a stall (report + profile; a boot that never
+  drew a menu still exits 75 for PlayPain760.cmd to restart). The report also prints the display buffers and
+  the backend's state (rsx_d3d12_stall_report: pending draws per render target, ring fill, presents). Root cause
+  (why the guest stops flipping at the network-init -> front-end hand-over) still open; next: read a stall's
+  [stuck] / [stuck-d3d] report and stall_prof_<n>.txt.
+- Slow mode seen twice more in ~45 runs (a whole run at 21-24 FPS, also with only Firefox busy). PAIN_PROF_SLOW=26
+  in the 60 FPS matrix caught none; open.
+
