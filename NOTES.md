@@ -1940,6 +1940,9 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   re-hashed (SPU_FP_CACHE=0 disables). cpuab: -0.5 % CPU each, loaded bench: same 35.5 ms.
 - Tried, measured, dropped: spin threshold of the lock 4096 -> 256 pauses (same frame time, one slow-mode run);
   sub-millisecond guest usleep spinning without SwitchToThread (loaded: 35.2 vs 34.9 ms, slightly worse).
+- Also under load (6 burners, 3 runs each, interleaved, ambient load higher than before so the absolute numbers are
+  worse): fewer host SPURS lanes is worse, not better -- default (SecondSpurs:1,MainSpurs:2) 38.6 ms mean, > 40 ms
+  29 %; SPURS_EXTRA_SPUS=SecondSpurs:1  40.1 ms / 48 %; =none  43.0 ms / 45 %. The extra lanes stay.
 - Looked at, not done (each < 1 % of the process CPU in the profile, below what the benches can resolve):
   * SPU runtime overhead is ~18 % of the running CPU (0.36 of ~2 cores in the profile): spu_run_with_halt (the
     inlined SPU_DRAIN hop loop; `spu_tailret_enabled()` is an out-of-line call per hop), spu_wrch 2.4 %,
