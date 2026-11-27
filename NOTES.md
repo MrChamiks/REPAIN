@@ -1872,3 +1872,19 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - NOLEVEL / STALL in the autorun: Downtown Bowling (single player: level script runs, 2D screen only, an SPU
   halted after 256 identical DMAs), Darts (null reads, no level script), Fortress, SmashLab, MP Museum Fortress
   (level script never starts). Not yet tried through the real menus.
+- Through the real menus (work\menu760.ps1 + press760.ps1): Downtown single player lists PAINdemonium, Explosives,
+  Mime toss, ..., Cruel Bowling -- no Darts, no Fortress (those level folders are not offered in single player).
+  Cruel Bowling ("Entrainement au bowling") hangs after its loading screen: the Cruel Bowling DLC's data is not in
+  the repository, only its licence -- Configurations/TrophyData/Bowling/eBowlingTrophyData.bin is missing (open
+  FAIL; the other TrophyData files are encrypted, a stand-in is read but does not help) and so are the mode's
+  how-to-play strings: the screen shows "SCENE TEST" with "0" for every text, the main thread loops in the text
+  layout (func_0019C63C / 0019BFF0 / 0019BD50, reads through a NULL string, null-write from func_0009A13C) and
+  never polls the pad. The SPU halts logged then ("256 identical transfers") are the idle policy module after
+  30 s, a symptom. Multiplayer Bowling works. SmashLab* licences (EDAT) are not there either (open FAIL).
+- Texture upload ring (TEX_UPLOAD_RING_MB, default 48 MB per back buffer x 4, persistently mapped): new / changed
+  textures are staged in the region of the frame being recorded instead of a committed upload buffer of their own;
+  a region is rewound at its frame's allocator reset; what does not fit falls back to the old buffer. MovieLot's
+  first level frame: texture creation 212 -> 119 ms (the rest of that ~680 ms frame: 65 first PSOs, the game).
+- Museum FreePlay3's 50-60 ms frames (3,800 draws) are game side: render_frame ~4 %, guest ~96 %.
+- Trailer material: work\trailer\record_clips.ps1 (REPAIN_RECORD per map, 60 FPS, 2K -> 720p) and make_cards.ps1
+  (title cards); the clips and cards themselves are not committed.
