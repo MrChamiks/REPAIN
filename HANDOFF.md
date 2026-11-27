@@ -408,8 +408,11 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   - `PAIN_FI_OBJHOLD=1` (défaut) : les objets en mouvement sont montrés tels quels dans l'image intermédiaire, plus
     de membres déchirés ;
   - `PAIN_FI_CAMTRUST` 0,6 → 2,0 : le sol de Gym n'est plus massacré au lancement.
-- **Blocage du rendu** : attrapé plusieurs fois (le jeu cesse de demander des flips au boot). Le watchdog ne le voyait
-  pas ; corrigé (images figées = blocage → rapport `[stuck]`/`[stuck-d3d]` + relance au boot). Cause racine ouverte.
+- **Blocage du rendu : CORRIGÉ** (NOTES « The renderer stall: FOUND and FIXED »). Une présentation déclenchée par un
+  clear pendant l'écran réseau désactivait pour toujours les présentations sur flip (`s_clear_presents > 0`). La
+  porte ne tient plus que 500 ms. Validé : 20 boots sur 20 sains en 60 FPS, dont un qui aurait bloqué avant.
+  Le watchdog garde son rapport (`[stuck]`/`[stuck-d3d]`, `PAIN_WATCHDOG_LOG=1`) pour la suite.
 - Personnages en autorun : noms internes (`AndyDick`, `KatoSan`…), pas les noms de dossiers. Area 51 : solution sous
   SoreSpots (voir NOTES).
-- Reste ouvert : cause du blocage, mode lent (~1 run sur 15–20), léger dépassement de rayures au bout du train.
+- Reste ouvert : mode lent (4 fois sur ~120 runs, jamais vu machine au repos depuis 01:55), léger dépassement de
+  rayures au bout du train en 60 FPS.

@@ -1783,3 +1783,22 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Slow mode seen twice more in ~45 runs (a whole run at 21-24 FPS, also with only Firefox busy). PAIN_PROF_SLOW=26
   in the 60 FPS matrix caught none; open.
 
+## The renderer stall: FOUND and FIXED (27 Nov, ~03:10)
+- PAIN_WATCHDOG_LOG=1 (per second: guest flips, backend presents, last draws, run) on a caught stall: the guest
+  requests ~30 flips a second all along, but the backend presented 27/s at t=1, 8 at t=2 and NONE from t=3 on. The
+  watchdog report: the walker runs the game's command lists normally (calls into 0x6A5B98 etc. from the ring at
+  0x10000-0x14000), 7984 pending draws to the display buffer + 205 to 0xF10000, MAX_DRAWS (8192) reached, vertex ring
+  and index ring full, 37 presents in the whole session.
+- Cause: rsx_d3d12_backend_present (the flip-driven present) began with `if (s_clear_presents > 0) return;` -- once a
+  display CLEAR had presented a frame (the clear-boundary path written for other titles), flip presents were off
+  for good. In PAIN that path almost never fires, but during the network-init screen a display clear can find a
+  batch with display draws and a flip since the last present: it presented once or a few times, and from then on
+  nothing was ever presented again. The 39 FPS seen in PERF was only its last line (PERF stops with the replay).
+- Fix: the gate holds only while clear-boundary presents keep coming (the last one < 500 ms ago); then flip
+  presents take over again. Validated: 20 / 20 boots in 60 FPS mode healthy, one of them logged the trigger
+  ([clear-present] #1-#4 at guest flips 68-71) and went on into the level at 30 FPS -- before, that boot stalled.
+  The October suspicion (a FIFO hand-over between the two renderers) was wrong; the GCM side was fine.
+- The watchdog now also logs its state on demand and, besides its old rule, counts 30 s without any flip or
+  present; the stall report (gcm_stuck_report + rsx_d3d12_stall_report) stays for whatever comes next.
+- The MovieLot "frozen image" of 28 Oct (user session) had the same signature and is very likely the same bug.
+

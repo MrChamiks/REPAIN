@@ -427,6 +427,8 @@ static DWORD WINAPI boot_watchdog(LPVOID)
          * in the boot while its draws kept coming (the vertex ring filled, every draw was dropped).
          * Counted like the <= 1 draw stretch. */
         const int frozen = t >= 10 && fps == 0 && pps == 0;
+        { static int wl = -1; if (wl < 0) { const char* e = getenv("PAIN_WATCHDOG_LOG"); wl = e && *e == '1'; }
+          if (wl) fprintf(stderr, "[wdlog] t=%d flips/s=%u presents/s=%ld last draws=%u run=%u\n", t, fps, pps, d, run); }
         if (t < 10 || (!flowing && !frozen)) { run = 0; continue; }
         if (frozen || d <= ceil_d) run++; else run = 0;
         if (run == secs) {
