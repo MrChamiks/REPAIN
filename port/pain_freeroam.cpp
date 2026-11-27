@@ -394,6 +394,19 @@ static void fr_list_ptrs(const char* what, uint32_t base, uint32_t bytes)
     }
 }
 
+/* The launched player is CPlayerHuman slot 0 at 0x009E8AE0; its Havok body (*(+0x6D98)) holds the position
+ * at +0x140 (x, y up, z). Zero until the launch, then it follows the flight and the landing. */
+#define FR_PLAYER0 0x009E8AE0u
+static uint32_t s_hits[64];
+static int      s_nhits = 0;
+static int fr_jarvis_pos(float p[3])
+{
+    uint32_t body = vm_read32((uint64_t)FR_PLAYER0 + FR_BODY_PTR);
+    if (body < 0x10000u || body > 0xC0000000u) return 0;
+    p[0] = fr_f(body + 0x140); p[1] = fr_f(body + 0x144); p[2] = fr_f(body + 0x148);
+    return fabsf(p[0]) + fabsf(p[1]) + fabsf(p[2]) > 0.1f && fabsf(p[0]) < 1000 && fabsf(p[2]) < 1000;
+}
+
 static void fr_auto_spam(ppu_context* ctx)
 {
     fr_world w;
@@ -411,19 +424,36 @@ static void fr_auto_spam(ppu_context* ctx)
             fprintf(stderr, "%s\n", line);
         }
     }
-    if (s_ticks == 750) {                               /* every CPlayer-shaped object in the heap */
+    if (s_ticks == 750 || s_ticks == 1800) {            /* every CPlayer-shaped object, wide range, twice */
         int found = 0;
-        for (uint32_t a = 0x40000000u; a < 0x4C000000u && found < 24; a += 16) {
+        fprintf(stderr, "[freeroam] t=%u scanning for CPlayer-shaped objects (0x10000000-0x50000000)\n", s_ticks);
+        for (uint32_t a = 0x00800000u; a < 0x50000000u && found < 40; a += 16) {
             uint32_t vp = vm_read32(a);
-            if (vp < 0x700000u || vp > 0x720000u) continue;
-            if (vm_read32((uint64_t)a + FR_POS_OFF + 12) != 0x3F800000u) continue;
+            if (vp != 0x702250u && vp != 0x702338u) continue;    /* CPlayer / CPlayerHuman vptrs (no body filter) */
             uint32_t body = vm_read32((uint64_t)a + FR_BODY_PTR);
-            if (body < 0x40000000u || body > 0x50000000u) continue;
             found++;
             fprintf(stderr, "[freeroam] CPlayer-like object 0x%08X vptr 0x%08X pos=(%.2f %.2f %.2f) state=%u anim=%u\n", a, vp,
                     fr_f(a + FR_POS_OFF), fr_f(a + FR_POS_OFF + 4), fr_f(a + FR_POS_OFF + 8),
                     vm_read32((uint64_t)a + 0xC0A0), vm_read32((uint64_t)a + 0xBF0C));
         }
+    }
+    if (s_ticks == 1800) {                              /* the human player slot 0: dump it, list position-like float4s */
+        const uint32_t pl = 0x009E8AE0u;
+        FILE* f = fopen("freeroam_player0.bin", "wb");
+        if (f) { fwrite(vm_base + pl, 1, 0xC640, f); fclose(f); }
+        for (uint32_t o = 0; o < 0xC640; o += 16) {
+            float x = fr_f(pl + o), y = fr_f(pl + o + 4), z = fr_f(pl + o + 8), wv = fr_f(pl + o + 12);
+            if (wv == 1.0f && fabsf(x) < 2000 && fabsf(y) < 2000 && fabsf(z) < 2000 && fabsf(x) + fabsf(y) + fabsf(z) > 0.5f)
+                fprintf(stderr, "[freeroam] player0 +0x%04X float4 (%.2f %.2f %.2f %.1f)\n", o, x, y, z, wv);
+        }
+    }
+    if (s_ticks % 60 == 0 && s_ticks >= 1800) {         /* the human player's body: does body+0x140 look like a position? */
+        const uint32_t pl = 0x009E8AE0u;
+        uint32_t body = vm_read32((uint64_t)pl + FR_BODY_PTR);
+        if (body > 0x10000u && body < 0xC0000000u)
+            fprintf(stderr, "[freeroam] t=%u player0 body=0x%08X +0x140=(%.2f %.2f %.2f %.2f) +0x150=(%.2f %.2f %.2f %.2f)\n", s_ticks, body,
+                    fr_f(body + 0x140), fr_f(body + 0x144), fr_f(body + 0x148), fr_f(body + 0x14C),
+                    fr_f(body + 0x150), fr_f(body + 0x154), fr_f(body + 0x158), fr_f(body + 0x15C));
     }
     if (s_ticks == 720 && fr_impl_this()) {             /* script object ids below 100000: who is what? */
         for (int id = 0; id <= 40; id++) {
@@ -439,7 +469,7 @@ static void fr_auto_spam(ppu_context* ctx)
         fr_list_ptrs("world", w.base, 0x1C0);
         fr_list_ptrs("gameVars", FR_GAMEVARS, 0x600);
     }
-    if (s_ticks < 400 || s_ticks > 2400 || !fr_find_world(&w)) return;
+    if (s_ticks < 400 || s_ticks > 6000 || !fr_find_world(&w)) return;
     int done = 0;
     for (uint32_t i = 0; i < w.count && done < 4; i++) {
         uint32_t c = fr_char(w, i);
@@ -469,8 +499,43 @@ static void fr_auto_spam(ppu_context* ctx)
                               fr_f(s_player + FR_POS_OFF + 8));
             if (s_ticks % 60 == 0) fprintf(stderr, "[freeroam] player pos=(%.2f %.2f %.2f)\n", fr_f(s_player + FR_POS_OFF),
                                            fr_f(s_player + FR_POS_OFF + 4), fr_f(s_player + FR_POS_OFF + 8));
-        } else if (i == 3) {                /* direct write (persists) */
-            fr_set_pos_direct(c, s_auto_start[i][0] + 0.05f * t, s_auto_start[i][1], s_auto_start[i][2]);
+        } else if (i == 3) {                /* the avatar: walks a straight line after Jarvis has landed; Jarvis' body follows it */
+            float jp[3];
+            static int phase = 0, stable = 0; static float prev[3], L[3]; static uint32_t t0 = 0;
+            if (phase < 2 && fr_jarvis_pos(jp)) {
+                float d = fabsf(jp[0] - prev[0]) + fabsf(jp[1] - prev[1]) + fabsf(jp[2] - prev[2]);
+                stable = d < 0.15f ? stable + 1 : 0;
+                prev[0] = jp[0]; prev[1] = jp[1]; prev[2] = jp[2];
+                if (phase == 0 && stable >= 60 && jp[1] < -10.0f) {          /* landed and at rest */
+                    phase = 1; L[0] = jp[0]; L[1] = jp[1]; L[2] = jp[2]; t0 = s_ticks;
+                    /* every word triple that equals Jarvis' resting position: camera-side copies are among them */
+                    static const uint32_t rng[][2] = { { 0x00800000u, 0x01400000u }, { 0x40000000u, 0x4C000000u } };
+                    for (const auto& r : rng)
+                        for (uint32_t a = r[0]; a < r[1] && s_nhits < 60; a += 4) {
+                            if (a >= 0x46000000u && a < 0x47200000u) continue;          /* the NPC objects */
+                            if (fabsf(fr_f(a) - L[0]) < 0.03f && fabsf(fr_f(a + 4) - L[1]) < 0.03f && fabsf(fr_f(a + 8) - L[2]) < 0.03f)
+                                s_hits[s_nhits++] = a;
+                        }
+                    for (int k = 0; k < s_nhits; k++)
+                        fprintf(stderr, "[freeroam] copy of Jarvis' position at 0x%08X (prev word 0x%08X)\n", s_hits[k], vm_read32(s_hits[k] - 4));
+                    fprintf(stderr, "[freeroam] t=%u Jarvis at rest at (%.2f %.2f %.2f): avatar starts walking\n", s_ticks, L[0], L[1], L[2]);
+                    if (fr_impl_this()) { fr_call_args sa = {}; sa.r[0] = fr_impl_this(); sa.r[1] = 100000u + i + 1u; sa.r[2] = 1; fr_call(ctx, 0x6DD84u, sa); }
+                }
+            }
+            if (phase == 1) {
+                float x = L[0] + 1.0f + 0.05f * (float)(s_ticks - t0), y = s_auto_start[i][1], z = L[2] + 0.9f;
+                fr_set_pos_direct(c, x, y, z);
+                uint32_t jb = vm_read32((uint64_t)FR_PLAYER0 + FR_BODY_PTR);   /* camera target: Jarvis' body position */
+                float v[3] = { x, L[1], z };
+                if (jb) for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &v[k], 4); vm_write32((uint64_t)jb + 0x140 + 4u * k, u); }
+                for (int h = 0; h < s_nhits; h++)          /* and every other copy found at rest */
+                    for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &v[k], 4); vm_write32((uint64_t)s_hits[h] + 4u * k, u); }
+                if (s_ticks % 60 == 0)
+                    fprintf(stderr, "[freeroam] t=%u avatar x=%.2f (Jarvis body now %.2f %.2f %.2f)\n", s_ticks, x,
+                            fr_f(jb + 0x140), fr_f(jb + 0x144), fr_f(jb + 0x148));
+            } else if (phase == 0 && !fr_jarvis_pos(jp)) {
+                fr_set_pos_direct(c, s_auto_start[i][0], s_auto_start[i][1], s_auto_start[i][2]);
+            }
         } else if (i == 0 && fr_impl_this() && s_ticks >= 700) {
             /* script API: SetCharacterAnimation(this, id, anim) then placement (this, id, x, y, z) */
             static const int seq[3] = { 0, 1, 30 };

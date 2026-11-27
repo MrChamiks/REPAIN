@@ -362,3 +362,19 @@ Module inactif sans `PAIN_FREEROAM=1` (aucun effet sur le jeu normal). Variables
   les appels `SetCharacterAnimation` du script ne passent pas par la table de fonctions (appelés en direct), donc non interceptables. Sans la position de la
   caméra on ne peut pas vérifier visuellement ni faire suivre l'avatar. Pistes : décoder `GameCamera::Update` (`0x25488`) et son champ « cible » ; ou caméra libre
   du backend (approche A1, fichier `rsx_d3d12_backend.c` géré par la session perf) pilotée par la position de l'avatar.
+
+## Compléments 2 (27 nov., nuit) — position de Jarvis, rendu des PNJ, caméra
+* **Le joueur humain** : 5 objets `CPlayerHuman` (vptr `0x702338`) en tableau statique, pas `0xC640`, le premier (`0x009E8AE0`) est Jarvis. Sa position
+  est dans son corps Havok : `*(joueur+0x6D98)+0x140` = (x, y vers le haut, z), à zéro avant le lancement puis suit le vol et l'atterrissage
+  (Downtown FreePlay : vol de ~16 s, repos vers (-1,3 ; -14,3 ; -94,6)). Les champs `+0xBF40/+0xBF0C/+0xC0A0` des PNJ n'existent pas pour lui.
+* **Rendu d'un PNJ déplacé : prouvé.** Une écriture directe de position (corps `+0x140`, `+0xBF40`, `+0xBF80`) téléporte bien le modèle affiché
+  (capture `work\auto760_fr37\frame_01.png` : la grand-mère PNJ n°3 se retrouve sur Jarvis, sur la route). Le placement par l'API de script
+  (`0x83E50`) déplace le corps mais en suivant la cible à ~1 m/s seulement.
+* **Impasse nette : la caméra.** Elle suit le ragdoll de Jarvis (physique réelle), pas un champ lisible. Écrire la position de l'avatar dans le corps de
+  Jarvis et dans les 8 copies de sa position trouvées en mémoire ne déplace pas la caméra (`work\auto760_fr39`). Le placement des PNJ (marche, animation
+  par `SetCharacterAnimation` via l'objet script `0x742EC4`) fonctionne ; la caméra ne peut donc pas suivre l'avatar sans nouvel angle d'attaque :
+  1. **Caméra du renderer** (`rsx_d3d12_backend.c`) : `VP' = VP·T` avec T = transformation monde (déplacement/rotation autour de l'avatar), `MVP' = VP·T·W`
+     par dessin (c0..c3 caméra, c100..c103 objet, c104..c107 monde). Limite : le culling SPU garde le frustum d'origine (trous si l'avatar s'éloigne de Jarvis).
+  2. **Faire suivre Jarvis à l'avatar** par la physique (vitesse/impulsion du corps du joueur, ou fonction moteur de repositionnement du joueur) : la caméra
+     d'origine suit alors, sans trous. À décoder.
+  Recommandation : tester 2 (une fonction de repositionnement du joueur existe sûrement : retry/respawn) avant d'investir dans 1.
