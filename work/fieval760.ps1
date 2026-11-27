@@ -3,10 +3,10 @@
 # Downtown FreePlay; the default presses fire Jarvis (fast camera, the hard case). Prints the mean of the [FI-EVAL]
 # lines that follow the presses: interp / blend / repeat errors (/255) and interp/blend.
 param([string]$Name = 'fieval', [string]$Theme = 'Downtown', [hashtable]$Env = @{}, [int]$Seconds = 20,
-      [int[]]$Press = @(0x4000, 0x0000, 0x4000, 0x0000, 0x4000))
+      [int[]]$Press = @(0x4000, 0x0000, 0x4000, 0x0000, 0x4000), [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
 $e = @{ PAIN_INTERP = '1'; PAIN_FI_EVAL = '1'; PERF = '1' }
 foreach ($k in $Env.Keys) { $e[$k] = $Env[$k] }
-& E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $Name -Settle 15 -Keep -Press $Press -Env $e | Out-Null
+& E:\GAMES\PainRecomp\work\autorun760.ps1 -Theme $Theme -Challenge FreePlay -Name $Name -Settle 15 -Keep -Press $Press -Env $e -Exe $Exe | Out-Null
 $err = "E:\GAMES\PainRecomp\work\auto760_$Name\run.err"
 $skip = @(Select-String -Path $err -Pattern '\[FI-EVAL\]').Count   # before/while pressing
 Start-Sleep $Seconds

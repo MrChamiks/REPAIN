@@ -1991,3 +1991,18 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Checks: boot_stress 4/4 healthy, menu capture identical (only the FPS counter differs), Downtown level capture: the
   only differences are animated props (police car, dog: the faster load shifts the animation phase; old vs old is
   bit-identical), 40 s of aimed throws in Museum FreePlay3 without a problem.
+
+### 3. 60 FPS: the stripes beyond the train's tail (FIXED)
+- Repro: `work\fitrain.ps1 -Name x -Count 12` (Downtown FreePlay start view, interpolation on, no launch: the elevated train
+  passes on the right; PAIN_FI_SEQ dumps), `work\fi_pairdiff.py <dir> <i> x y w h [zoom]` (a mid | the next real | |diff| x4),
+  `work\fi_strip.py` (the same region over consecutive presents). The mid is held at N on the train (OBJHOLD), so mid vs the
+  next real must be identical there: it was not -- a 3-5 px band right beyond the tail (the train moves ~7 px a real frame
+  there) showed N-1's white/black stripes, ~550-650 differing px around the train, 4 of 4 pairs.
+- Cause (fi_camv, the "Held objects" test): a background pixel whose N-1 sample (4x4 footprint) touches a moving object of
+  N-1 and N's does not shows N alone (u 60512), and the reverse N-1 alone (60864). Within ~2 px of the held object's edge
+  BOTH footprints touch an object, no rule applied, and the pixel blended N-1's train in. Now, when both touch, the CENTRE
+  pixels decide (N-1 has the object under the pixel, N does not -> N alone; the reverse -> N-1 alone).
+- Result: differing px around the train 652 / 547 / 577 / 577 -> 176 / 187 / 196 / 211 (the rest is the interpolated
+  background itself); at the tail 210 -> 3 px. fieval760 (interp/blend, lower is better; run-to-run noise ~0.1): Downtown old
+  0.421 / 0.401 vs new 0.389 / 0.397, Gym 0.430 / 0.559 vs 0.590 (one run lost: noise). Jarvis' limbs in mid-flight
+  (fiseq Downtown) intact, no torn arms or legs. `fieval760.ps1` takes `-Exe` now; `work\fiab_train.ps1` is the A/B.

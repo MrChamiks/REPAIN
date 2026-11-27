@@ -465,3 +465,16 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   `work\prof_global.py` (profil par classe de threads / par catégorie), `cpuab760.ps1` accepte `EXE=`.
 - Reste : « mode lent » non expliqué (vu 1 fois sur ~45 runs du nouvel exe, sous charge) ; images longues rares
   (24-27 ms de calcul principal + 6-8 ms sur la file d'événements Havok, 1-3 % des images).
+
+## Nuit du 27 au 28 nov. — trois défauts connus (détails : NOTES « Known-defect pass »)
+- **Première image d'un niveau : corrigé.** Les textures neuves sont des ressources *placées* dans des tas de 64 Mo
+  (`tex_pool_alloc`, `TEX_HEAP_MB=0` = ancien chemin) : création de 364 textures 157-249 → 33-35 ms (Museum FreePlay3,
+  `work\firstframe.ps1`), 1re image 750-1558 → 626 ms. Reste dans cette image : 45 PSO, le chargement du jeu, ~19 ms de
+  tampons d'envoi une fois l'anneau de 48 Mo plein.
+- **Rayure au bout du train à 60 FPS : corrigé** (fi_camv : quand les deux empreintes 4x4 touchent un objet, le pixel
+  central décide). Outils : `work\fitrain.ps1`, `fi_pairdiff.py`, `fi_strip.py`, `fiab_train.ps1`.
+- **Museum FreePlay3 (images à 50-60 ms) : NON corrigé, côté jeu.** Havok : ~33 ms de code PPU sur le thread principal
+  par image lourde (profil plat, sous func_00530F60 / 0052E5C0) + ~15 ms d'attente de la file d'événements Havok avec les
+  voies SPU saturées ; rendu ~4 %. `PAIN_MAIN_PRIO`, `PAIN_PLACE_NEW` : rien. Outils : `work\musprof.ps1`, `musab.ps1`,
+  `prof_incl.py`, `prof_leaf_under.py`.
+- Rien n'est poussé ni publié ; la release v0.760-2026.11.27b ne contient aucun de ces correctifs.
