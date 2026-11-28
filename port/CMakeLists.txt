@@ -88,6 +88,35 @@ if(PAIN_AVX2)
         add_compile_options(-mavx2 -mfma -mbmi2)
     endif()
 endif()
+# PAIN_PGO: profile-guided optimisation with clang's IR PGO (work\pgo_train.ps1 drives the whole cycle).
+#   GEN : instrumented build (-fprofile-generate + the profile runtime); run it with LLVM_PROFILE_FILE set and
+#         PAIN_PGO_DUMP=<file> (touch the file to write the .profraw), merge with llvm-profdata.
+#   USE : -fprofile-use=PAIN_PGO_PROFILE (a merged .profdata); a lifted source that changed since the profile was
+#         taken simply loses its data (those functions are built unprofiled), so retrain after a re-lift.
+#   PAIN_PGO_ALL (default ON): the runtime (ps3recomp), the lifted SPU code and the port as well as the lifted PPU
+#         EBOOT code; the per-level PRX modules (port/prx760) are never instrumented or profile-built.
+#   Default: USE with port/pgo/pain760.profdata (the profile of the committed lift), OFF if that file is missing.
+set(PAIN_PGO_DEFAULT_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/pgo/pain760.profdata")
+if(EXISTS "${PAIN_PGO_DEFAULT_PROFILE}")
+    set(PAIN_PGO_DEFAULT USE)
+else()
+    set(PAIN_PGO_DEFAULT OFF)
+endif()
+set(PAIN_PGO "${PAIN_PGO_DEFAULT}" CACHE STRING "OFF | GEN | USE: profile-guided optimisation")
+set(PAIN_PGO_PROFILE "${PAIN_PGO_DEFAULT_PROFILE}" CACHE FILEPATH "merged .profdata for PAIN_PGO=USE")
+option(PAIN_PGO_ALL "PGO covers the runtime and the lifted SPU code too, not just the lifted PPU code" ON)
+set(PAIN_PGO_USE_FLAGS "-fprofile-use=${PAIN_PGO_PROFILE}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+    -Wno-backend-plugin)
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND PAIN_PGO_ALL)
+    if(PAIN_PGO STREQUAL "GEN")
+        add_compile_options(-fprofile-generate)
+    elseif(PAIN_PGO STREQUAL "USE")
+        if(NOT EXISTS "${PAIN_PGO_PROFILE}")
+            message(FATAL_ERROR "PAIN_PGO=USE needs PAIN_PGO_PROFILE=<merged .profdata>")
+        endif()
+        add_compile_options(${PAIN_PGO_USE_FLAGS})
+    endif()
+endif()
 add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk"
                  EXCLUDE_FROM_ALL)
 
@@ -358,6 +387,30 @@ if(MSVC)
 else()
     set_source_files_properties(${RECOMP_SOURCES} ${PAIN_PRX_SOURCES} PROPERTIES
         COMPILE_OPTIONS "-w;-ffp-contract=off")
+endif()
+
+# PAIN_PGO, the part that is per source: the lifted PPU sources when PAIN_PGO_ALL is off, the PRX modules never,
+# and the profile runtime / the watcher thread (PAIN_PGO_DUMP) of an instrumented build.
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    get_filename_component(_pain_llvm_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(GLOB _pain_rt_dirs "${_pain_llvm_bin}/../lib/clang/*/lib/windows")
+    if(PAIN_PGO STREQUAL "GEN")
+        if(NOT PAIN_PGO_ALL)
+            set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-fprofile-generate")
+        else()
+            set_property(SOURCE ${PAIN_PRX_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-fno-profile-generate")
+        endif()
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/pain_prof.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "PAIN_PGO_GEN=1")
+        foreach(_d ${_pain_rt_dirs})
+            target_link_options(${PROJECT_NAME} PRIVATE "/libpath:${_d}")
+        endforeach()
+        target_link_options(${PROJECT_NAME} PRIVATE "clang_rt.profile-x86_64.lib")
+    elseif(PAIN_PGO STREQUAL "USE" AND NOT PAIN_PGO_ALL)
+        if(NOT EXISTS "${PAIN_PGO_PROFILE}")
+            message(FATAL_ERROR "PAIN_PGO=USE needs PAIN_PGO_PROFILE=<merged .profdata>")
+        endif()
+        set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${PAIN_PGO_USE_FLAGS})
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

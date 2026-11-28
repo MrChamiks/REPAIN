@@ -1,7 +1,7 @@
 # musprof.ps1 -Name x [-Env @{}] [-Secs 8] -- Museum FreePlay3 (Kenneth): PAIN_PROF sample + per-thread CPU over -Secs
 # while aimed throws run (like modes760.ps1); PERF lines in auto760_<Name>\run.err.
 param([string]$Name = 'musprof', [hashtable]$Env = @{}, [int]$Secs = 8, [string]$Challenge = 'FreePlay3', [string]$Character = 'Kenneth',
-      [switch]$Trace, [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
+      [switch]$Trace, [string]$PgoDump = '', [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
 $root = 'E:\GAMES\PainRecomp'; $out = "$root\work\auto760_$Name"
 $e = @{ PERF = '1'; PAIN_FI_STATS = '1' }
 if ($Trace) { $e.PS3_FTRACE = "L2:${Secs}:$out\trace.txt" } else { $e.PAIN_PROF = "-1:${Secs}:$out\prof.txt" }
@@ -21,6 +21,7 @@ $pr.Refresh(); $el = $w.Elapsed.TotalMilliseconds; $c1 = $pr.TotalProcessorTime.
 $rows = foreach ($t in $pr.Threads) { try { '{0},{1:N1}' -f $t.Id, (100 * ($t.TotalProcessorTime.TotalMilliseconds - $t0[$t.Id]) / $el) } catch {} }
 $rows | Set-Content "$out\cpu.csv"
 Start-Sleep 4
+if ($PgoDump) { '' | Set-Content $PgoDump; Start-Sleep 12 }   # instrumented (PAIN_PGO=GEN) exe: write the .profraw now
 Stop-Process -Id $pid2 -Force
 'process {0:N0}% over {1:N1} s' -f (100 * ($c1 - $c0) / $el), ($el / 1000)
 Select-String -Path "$out\run.err" -Pattern '\[PERF\] ([\d.]+) fps.*?(\d+)k verts' | Select-Object -Last 6 | ForEach-Object { $_.Line.Substring(0, [math]::Min(200, $_.Line.Length)) }

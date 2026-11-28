@@ -474,3 +474,17 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   voies SPU saturées ; rendu ~4 %. `PAIN_MAIN_PRIO`, `PAIN_PLACE_NEW` : rien. Outils : `work\musprof.ps1`, `musab.ps1`,
   `prof_incl.py`, `prof_leaf_under.py`.
 - Rien n'est poussé ni publié ; la release v0.760-2026.11.27b ne contient aucun de ces correctifs.
+
+## 28 nov. — passe CPU 2 : le PGO (détails : NOTES « Havok / CPU pass 2 »)
+- **Gagné et mesuré : l'optimisation guidée par profil (PGO, clang IR PGO) du code PPU recompilé + runtime + code SPU.** Museum
+  FreePlay3 (`work\musab.ps1`, 4 runs) : thread principal 13,2 → 11,0 ms par image, frame moyenne 36,7 → 34,8 ms, images > 34 ms
+  31 % → 21 %. Machine chargée (6 parasites) : images > 34 ms ~34-45 % → ~8 %. exe 371 Mo (387 avant).
+- **Le build par défaut est désormais PGO** : `port\pgo\pain760.profdata` (19 Mo, commité) est utilisé automatiquement par CMake
+  (`PAIN_PGO=USE` par défaut si le fichier existe ; `-DPAIN_PGO=OFF` pour s'en passer). **À refaire après toute nouvelle lift** :
+  build `-DPAIN_PGO=GEN` (dossier à part), `work\pgo_train.ps1 -Exe <exe instrumenté>` (Museum + Downtown, ~5 min), copier
+  `merged.profdata` sur `port\pgo\pain760.profdata`, rebuild (~10 min chaque).
+- Sans effet mesurable (abandonnés) : niveau -O3 du LTO, ordre des fonctions chaudes à l'édition de liens, `PAIN_PRIORITY`
+  above/high, `PAIN_MAIN_CORE=2` (sous charge). Le profil Havok reste plat (aucun point chaud à corriger à la main).
+- Validé : boot_stress 4/4, capture du menu identique (0 px), capture du niveau Downtown identique hors compteur FPS.
+- Non fait : table plate pour `ps3_hle_call` / chemin rapide pour `ps3_indirect_call_impl` (~1 ms au mieux), PAINball (arrêts
+  de ~360 ms au changement de tour) non profilé à part. Rien n'est poussé ni publié.

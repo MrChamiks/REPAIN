@@ -2004,3 +2004,47 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   background itself); at the tail 210 -> 3 px. fieval760 (interp/blend, lower is better; run-to-run noise ~0.1): Downtown old
   0.421 / 0.401 vs new 0.389 / 0.397, Gym 0.430 / 0.559 vs 0.590 (one run lost: noise). Jarvis' limbs in mid-flight
   (fiseq Downtown) intact, no torn arms or legs. `fieval760.ps1` takes `-Exe` now; `work\fiab_train.ps1` is the A/B.
+
+## Havok / CPU pass 2 (28 Nov): PGO is the lever; -O3, function order, thread priority are not
+- Question: where does the game's Havok time go on the main thread (Museum FreePlay3: 50-60 ms frames; PAINball turn
+  stops)? The profile is flat (func_0054B7C0 5.8 %, then < 4 % each; ps3_hle_call 3.2 %, ps3_indirect_call_impl 3.1 %,
+  vm_write32 1 %, the already-native handle check 3.8 %). Nothing to fix by hand, so the whole-program levers were tried one
+  by one, each against the same bench: `work\musab.ps1 -Configs @{x=@{}} -Rounds 4 -Exe <exe>` (Museum FreePlay3, Kenneth, aimed
+  throws, 20 s per run; exes kept in the git-ignored `port\build760_exes\`). Idle machine, 4 runs each:
+  | exe | mean frame | main thread running / frame | frames > 34 ms |
+  | base (ThinLTO, AVX2, -O2) | 36.6-36.8 ms (one odd run 35.2) | 13.1-13.4 ms | 167-173 of ~545 (31 %) |
+  | LTO backend -O3 (`/opt:lldlto=3`) | 36.4-36.6 | 13.1-13.5 | 166-172 |
+  | hot functions first (`/order:@list`, 3178 sampled symbols of Museum + Downtown PAIN_PROF runs, applied: hot code at
+    0x140001000 instead of spread over 370 MB) | 36.6-37.0 | 13.1-13.4 | 165-177 |
+  | PGO, lifted EBOOT PPU code only | 35.3-35.5 | 11.3-11.7 | 146-153 of ~557 (27 %) |
+  | **PGO, EBOOT PPU code + runtime + lifted SPU code (kept)** | **34.7-34.9** | **10.9-11.2** | **115-124 of ~570 (21 %)** |
+  The mean frame noise of the bench is ~0.1 ms, the missed count +-4 (the first run after a fresh link can be an outlier:
+  page cache). -O3 and the function order changed nothing: the heavy PPU code is neither short of optimisation level nor of
+  i-cache/iTLB locality. PGO cuts the main thread's running time 13.2 -> 11.0 ms (-17 %), which is what removes missed frames.
+- How (port\CMakeLists.txt, clang IR PGO, three-step cycle; ~10 min per build, `work\pgo_train.ps1` for step 2):
+  1. `cmake -S port -B port/build760_pgogen ... -DPAIN_PGO=GEN` (instrumented exe + clang_rt.profile; a watcher thread in
+     port\pain_prof.cpp writes the .profraw when the file named by PAIN_PGO_DUMP appears, the game is normally killed by its
+     scripts so the atexit write never runs). The instrumented exe still runs Museum at ~26 FPS.
+  2. `work\pgo_train.ps1 -Exe <that exe>`: Museum FreePlay3 with aimed throws 45 s + Downtown FreePlay start view 45 s (boot and
+     front end are in both) -> `llvm-profdata merge` -> work\pgo\merged.profdata. Copy it to `port\pgo\pain760.profdata`.
+  3. `-DPAIN_PGO=USE -DPAIN_PGO_PROFILE=...` (this is now the default whenever `port\pgo\pain760.profdata` exists, so a plain
+     configure + build gives the PGO exe). `PAIN_PGO_ALL=OFF` limits it to the lifted EBOOT PPU sources. The per-level PRX modules
+     (port\prx760) are never instrumented nor profile-built.
+  The exe is 371 MB instead of 387 (cold code is built for size). The profile is tied to the lifted sources: after a re-lift (or a
+  change of work\recompiled760) functions whose hash changed silently lose their data (warnings are off) -> retrain.
+  Risk accepted: code never executed during training (modes not played, e.g. Darts) is treated as cold -> size-optimised. It still
+  works the same, only a few % slower there; retrain with more scenes (pgo_train.ps1 scenes) if one of those modes becomes heavy.
+- Checks on the PGO exe: boot_stress 4/4 healthy (front end up, 136 draws, 30 FPS); main-menu RSX capture vs the base exe:
+  0 pixels differ; Downtown FreePlay level capture (RSX frame_01 backbuffer): only the FPS counter differs (375 px).
+- LOADED machine (6 busy-loop processes, `work\burn760.ps1`, Downtown standing view, `work\ab760.ps1`, ~238 frames per run):
+  frames > 34 ms: base 77 / 78 / 100 (34-45 %); PGO 19 / 45 / 2 and, repeated, 2 / 6 / 21 / 13 / 40 (mean 7-8 %, run-to-run spread is
+  large). Thread levers on top of PGO, all inside the noise or worse: PAIN_PRIORITY=above 4 / 6 / 26 first, then 5 / 1 / 31 / 92 / 38
+  (mean 14.7 % vs 6.9 % for the same exe without it, 5 interleaved runs each); PAIN_PRIORITY=high 19 / 17 / 32; PAIN_MAIN_CORE=2
+  35 / 18 / 38 (PGO without: 19 / 45 / 2). Not made default. (PAIN_MAIN_PRIO of the Museum note no longer exists in the source.)
+  The main thread's waits under load are the same as idle ones (Havok queue sc130@0x52450C 6-9 ms, usleep polls 2.5-5 ms, handle
+  check already native): nothing separate to fix there.
+- Not done / looked at: ps3_hle_call walks a 256-entry handler table and the PRX export registry linearly per call, and
+  ps3_indirect_call_impl carries ~25 diagnostic env checks per call (each a predictable branch): ~6 % of the main thread together
+  before PGO; a flat table + fast path would gain at most ~1 ms of a heavy frame, below what the bench resolves reliably next to PGO's
+  2 ms. PAINball's two ~360 ms stops per turn change were not profiled separately (same Havok code, same exe).
+- Tools: work\pgo_train.ps1, work\burn760.ps1 (-Count n / -Stop), `-PgoDump` of musprof.ps1 / cpuprof760.ps1, `-Exe` of menu_shot.ps1.

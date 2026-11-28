@@ -154,8 +154,29 @@ extern "C" void pain_prof_trigger(double secs, const char* path)
     std::thread([secs, p]() { prof_run(0.0, secs, p); InterlockedExchange(&busy, 0); }).detach();
 }
 
+#ifdef PAIN_PGO_GEN
+/* Instrumented (-fprofile-generate) builds only: the game is normally killed by its test scripts, so the
+ * profile runtime's atexit write never happens. PAIN_PGO_DUMP=<file>: whenever that file appears, write
+ * the .profraw (LLVM_PROFILE_FILE) now and delete it. */
+extern "C" int __llvm_profile_write_file(void);
+extern "C" void __llvm_profile_reset_counters(void);
+static void pgo_dump_watch(std::string trig)
+{
+    for (;;) {
+        Sleep(250);
+        if (GetFileAttributesA(trig.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        DeleteFileA(trig.c_str());
+        int r = __llvm_profile_write_file();
+        fprintf(stderr, "[pgo] profile written (%d)\n", r);
+    }
+}
+#endif
+
 extern "C" void pain_prof_start(void)
 {
+#ifdef PAIN_PGO_GEN
+    if (const char* t = getenv("PAIN_PGO_DUMP")) std::thread(pgo_dump_watch, std::string(t)).detach();
+#endif
     const char* e = getenv("PAIN_PROF");
     if (!e) return;
     double start = 0, secs = 0; int used = 0;
