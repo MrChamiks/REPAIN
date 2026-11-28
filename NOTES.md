@@ -2061,3 +2061,25 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Not checked here: saving and watching a replay in game (autorun levels never save one: "Level was loaded through
   autostart, not saving replay"). Video export to the XMB (cellVideoExport / cellRec, PainVideo.mp4) is a separate path.
 - Also fixed: menu_shot.ps1's default -Exe had a backspace character instead of `\b` (port<BS>uild760).
+
+## Bring your own game: InstallPain.cmd (28 Nov, night)
+- The releases and the repository no longer carry the base game. Each player builds `game\disc` from their own copy
+  of PAIN (Europe, BCES00548) with `InstallPain.cmd` -> `installer\install_pain.ps1` (Windows PowerShell 5.1 only):
+  a decrypted .iso (mounted read-only with Mount-DiskImage), a .zip holding one (the .iso is extracted next to
+  `game\`, then deleted), or a folder dump. PARAM.SFO must say BCES00548; an EBOOT.BIN that does not start with
+  "SCE" means an encrypted (raw Redump) image, refused with a clear message. robocopy /MIR, PS3_UPDATE skipped, then
+  every file is checked (size + SHA-1) against `installer\disc_manifest.txt` (224 files). PlayPain760.cmd starts the
+  installer when `game\disc\PS3_GAME\USRDIR\EBOOT.BIN` is missing.
+- A clean disc image matches our old `game\disc` file for file (225 files incl. the firmware PUP). The ~8000 extra files
+  that `game\disc` held were the 03.43-era install written into the disc tree: not needed.
+- `game\update760_install` is not shipped either: on the first launch the game installs its data from the disc's
+  CacheData.pak into it by itself ("PAIN va installer les donnees de jeu sur le disque dur", CacheFlags\CacheDone.flg,
+  7772 files / 866 MB). The 275 extra files of the old shipped folder were copies of update760 overlay files, unused.
+  The first boot after an install shows the 07.60 "Zoom aerien" tip once.
+- Releases are now 2 assets: REPAIN-760-1-programme.zip (+ installer) and REPAIN-760-2-update.zip (game\update760,
+  the 07.60 update data with the DLC licences).
+- Checked: installer on the user's .zip / a folder / bad inputs (no .iso in the zip, no PS3_GAME); a from-scratch
+  install (both zips into an empty folder, installer, first launch, second launch into Downtown, capture OK, default
+  /dev_hdd1 = ../work/hdd1 with REPLAY.DAT open).
+- Test pitfall: PS3_VFS_ROOT pointed elsewhere breaks the lifted level images (`<vfs root>/../prx760_lifted`): test a
+  different disc by swapping the `game\disc` folder, not with PS3_VFS_ROOT.

@@ -1,16 +1,15 @@
-"""make_release.py [out dir=work\\release] -- the playable 07.60 build as GitHub release assets, each under 2 GB.
-Unzip them all into ONE folder (they share the layout of this repository) and run PlayPain760.cmd.
+"""make_release.py [out dir=work\\release] -- the 07.60 build as GitHub release assets, each under 2 GB.
+The base game is NOT packed: each player builds game\\disc from their own copy of PAIN (Europe, BCES00548) with
+InstallPain.cmd (installer\\install_pain.ps1, checked against installer\\disc_manifest.txt). The game then installs
+its data from that disc on the first launch (game\\update760_install, a few minutes, once).
 
-  REPAIN-760-1-programme.zip  PlayPain760.cmd, port\\build760\\PainRecomp.exe + the VC++ runtime DLLs, game\\EBOOT_0760.ELF,
-                              game\\prx760_lifted\\ (level scripts), work\\mods\\ (logo / texture mods),
-                              work\\shadercache\\ (compiled shaders, warm from the test runs), README.txt
-  REPAIN-760-2-disque.zip     game\\disc\\ without CacheData.pak and the PS3 firmware update (PS3_UPDATE)
-  REPAIN-760-3-cachedata.zip  game\\disc\\PS3_GAME\\USRDIR\\CacheData.pak
-  REPAIN-760-4-maj.zip        game\\update760\\ (the 07.60 update data, DLC licences included)
-  REPAIN-760-5-install.zip    game\\update760_install\\ (what the game installs from CacheData.pak), minus the test
-                              driver's autorun.txt
+  REPAIN-760-1-programme.zip  PlayPain760.cmd, InstallPain.cmd + installer\\, port\\build760\\PainRecomp.exe + the VC++
+                              runtime DLLs, game\\EBOOT_0760.ELF, game\\prx760_lifted\\ (level scripts), work\\mods\\
+                              (logo / texture mods), work\\shadercache\\ (compiled shaders), README.txt
+  REPAIN-760-2-update.zip     game\\update760\\ (the official 07.60 title-update data, DLC licences included)
 
-Saves (work\\gamedata), settings (work\\repain_settings.ini) and logs are not packed."""
+Unzip both into ONE folder, run InstallPain.cmd once, then PlayPain760.cmd.
+Saves (work\\gamedata), settings (work\\repain_settings.ini), the cache (work\\hdd1) and logs are not packed."""
 import os, sys, zipfile
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -21,9 +20,14 @@ LIMIT = 2_000_000_000
 README = """REPAIN -- PAIN (PS3) recompiled for Windows x64, build 07.60
 ============================================================
 
+You need your own copy of PAIN (Europe, BCES00548): a decrypted disc image (.iso), a .zip that
+contains it, or a folder dump of the disc.
+
 Installation
-  1. Extract all 5 REPAIN-760-*.zip files into the SAME folder (they complete each other).
-  2. Run PlayPain760.cmd.
+  1. Extract BOTH REPAIN-760-*.zip files into the SAME folder (for example C:\\Games\\REPAIN).
+  2. Run InstallPain.cmd and select your PAIN disc image. It copies the game files and checks them.
+  3. Run PlayPain760.cmd. The first launch installs the game data from the disc (a few minutes,
+     only once): let it finish.
 
 Requirements: Windows 10 or 11 64-bit, a DirectX 12 graphics card.
 XInput (Xbox) controller or keyboard: arrows = d-pad, Z/X/A/S = cross/circle/square/triangle,
@@ -33,7 +37,7 @@ In game, F1 opens the settings: internal resolution (x1 to x4), 60 FPS interpola
 FPS counter, language. F2 opens the trophy list. Settings are saved in work\\repain_settings.ini, saves in
 work\\gamedata (trophies in work\\gamedata\\trophies).
 
-The DLC licences are included (characters, outfits, Museum, Speed Oocher...).
+The 07.60 update and the DLC licences are included (characters, outfits, Museum, Speed Oocher...).
 The game's log is written to work\\last_run760.log.
 """
 
@@ -61,9 +65,16 @@ def pack(name, parts, level=6):
     print(f'{name}: {size / 1e9:.2f} GB' + ('  -- OVER THE 2 GB ASSET LIMIT' if size >= LIMIT else ''), flush=True)
 
 
+# the old base-game assets must not linger next to the new ones
+for old in ('REPAIN-760-2-disque.zip', 'REPAIN-760-3-cachedata.zip', 'REPAIN-760-4-maj.zip', 'REPAIN-760-5-install.zip'):
+    if os.path.exists(os.path.join(OUT, old)):
+        os.remove(os.path.join(OUT, old))
+
 none = lambda r: False
 pack('REPAIN-760-1-programme.zip', [
     ('PlayPain760.cmd', none),
+    ('InstallPain.cmd', none),
+    ('installer', none),
     ('port/build760/PainRecomp.exe', none),
     ('port/build760/msvcp140.dll', none), ('port/build760/vcruntime140.dll', none),
     ('port/build760/vcruntime140_1.dll', none),
@@ -73,8 +84,4 @@ pack('REPAIN-760-1-programme.zip', [
     # the compiled-shader cache (DXBC, hardware independent, keyed by the generated HLSL): a first play then
     # skips most first-time D3DCompile hitches (10-40 ms each) -- built by this machine's test runs
     ('work/shadercache', lambda r: r.endswith('.tmp'))])
-pack('REPAIN-760-2-disque.zip', [('game/disc', lambda r: r.startswith('game/disc/PS3_UPDATE/')
-                                   or r.endswith('/CacheData.pak') or r.startswith('game/disc/cache/'))], level=1)
-pack('REPAIN-760-3-cachedata.zip', [('game/disc/PS3_GAME/USRDIR/CacheData.pak', none)], level=1)
-pack('REPAIN-760-4-maj.zip', [('game/update760', none)], level=1)
-pack('REPAIN-760-5-install.zip', [('game/update760_install', lambda r: r.endswith('/autorun.txt'))], level=1)
+pack('REPAIN-760-2-update.zip', [('game/update760', none)], level=1)

@@ -6,6 +6,11 @@ rem caught the stuck network-init screen: start again.
 rem The log is redirected to a file, which would turn on the verbose per-event log: thousands of lines
 rem a second from every thread through one file lock starve threads and break the frame pacing
 rem (60 FPS interpolation). PS3_VERBOSE=1 for a debugging session.
+if not exist "%~dp0game\disc\PS3_GAME\USRDIR\EBOOT.BIN" (
+  echo The game files are not installed yet: select your PAIN disc image in the window that opens.
+  call "%~dp0InstallPain.cmd"
+  if not exist "%~dp0game\disc\PS3_GAME\USRDIR\EBOOT.BIN" exit /b 1
+)
 if not defined PS3_VERBOSE set PS3_VERBOSE=0
 cd /d "%~dp0work"
 :run

@@ -1,20 +1,21 @@
-# Whitelist: the port's sources, scripts, patch and notes, the game's disc files and the lifted PPU code.
+# Whitelist: the port's sources, scripts, patch and notes, the installer and the lifted PPU code.
 # Never: toolchains (tools/), downloads, builds, traces, bench output, the ps3recomp checkout
 # (kept as patches/ps3recomp-pain.patch on top of upstream).
 /*
 !/.gitignore
 !/.gitattributes
 !/README.md
-!/HANDOFF.md
 !/NOTES.md
 !/PlayPain760.cmd
+!/InstallPain.cmd
+!/installer/
 !/patches/
 !/port/
 !/work/
 !/game/
 
-# the PS3 firmware update shipped on the disc: not game data, 256 MB
-/game/disc/PS3_UPDATE/
+# the base game is NOT in the repository: each player builds game/disc from their own copy (InstallPain.cmd)
+/game/disc/
 
 /port/build*/
 
