@@ -437,9 +437,6 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
 - Restent ouverts : PAINball (2 arrêts de ~360 ms à chaque changement de tour, côté jeu), Museum FreePlay3
   (images à 50-60 ms, côté jeu), première image d'un niveau (création de ~300 textures, 200-300 ms), Bowling solo /
   Darts / Fortress / SmashLab à vérifier par les vrais menus, modes Move injouables.
-- Trailer : `work\trailer\repain_trailer.mp4` (1 min 34, 720p60, musique du menu), refait par
-  `work\trailer\assemble.ps1` à partir des séquences `record_clips.ps1` et des cartons `make_cards.ps1`
-  (vidéos non versionnées).
 
 ## Soirée du 27 nov. — passe CPU : le verrou des lignes réservées (détails : NOTES « CPU pass: the lock-line lock... »)
 - Trouvé : ~50 000 stores PPU par frame passaient par le chemin lent « ligne réservée par un SPU » (le marquage

@@ -1886,8 +1886,6 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   a region is rewound at its frame's allocator reset; what does not fit falls back to the old buffer. MovieLot's
   first level frame: texture creation 212 -> 119 ms (the rest of that ~680 ms frame: 65 first PSOs, the game).
 - Museum FreePlay3's 50-60 ms frames (3,800 draws) are game side: render_frame ~4 %, guest ~96 %.
-- Trailer material: work\trailer\record_clips.ps1 (REPAIN_RECORD per map, 60 FPS, 2K -> 720p) and make_cards.ps1
-  (title cards); the clips and cards themselves are not committed.
 
 ## CPU pass: the lock-line lock, one hot guest line, what did NOT matter (27 Nov, evening)
 - Starting point (idle-ish machine, 07.60 Downtown standing view, ~21 M verts, `work\ab760.ps1`): the heavy view
