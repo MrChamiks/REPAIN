@@ -2,7 +2,7 @@
 # screenshot (work\menu_<Name>\shot.png) and, with -Cap, an rsxcap of the next 2 frames (work\menu_<Name>\cap).
 # The game is killed afterwards unless -Keep.
 # The 07.60 build (port\build760, game\EBOOT_0760.ELF); -Ver is ignored (kept for old command lines).
-param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Cap, [switch]$Keep, [int]$Settle = 8, [string]$Ver = '0760', [string]$Exe = 'E:\GAMES\PainRecomp\portuild760\PainRecomp.exe')
+param([string]$Name = 'last', [hashtable]$Env = @{}, [switch]$Cap, [switch]$Keep, [int]$Settle = 8, [string]$Ver = '0760', [string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe')
 $work = 'E:\GAMES\PainRecomp\work'; $out = "$work\menu_$Name"
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $out | Out-Null
 $log = "$out\run.err"; $sout = "$out\run.out"; $pad = "$out\pad.txt"; '' | Set-Content -NoNewline $pad

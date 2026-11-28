@@ -928,7 +928,7 @@ Also visible: title/menu background (2560x720 surface at 0x790000) is black in t
   memo-table load), mfc ~6%, wrch/rdch 2.4%. No single hotspot left: next gains are 1% each.
 - 60 FPS test (`VBLANK_HZ=119.88`, port/main.cpp, default stays 59.94): the limiter then posts semaphore 2 at
   ~60 Hz and the light (flight) view runs 57-60 FPS -- but the game LOGIC runs 2x fast (seen on screen by the
-  user). The game steps per frame: a real 60 is not possible this way -> frame interpolation (HANDOFF §2).
+  user). The game steps per frame: a real 60 is not possible this way -> frame interpolation.
 - MAIN MENU (25 Oct, `work\menu_shot.ps1 -Name x -Cap`: boots without autorun to the main menu, screenshot +
   rsxcap; the backbuffer of the capture is the reliable image, the screen grab shows whatever window is on top):
   * padlocks on UN JOUEUR / MULTIJOUEUR / EN LIGNE / SALLE DES TROPHEES, none on PARCOURS CRASH / EXTRAS /
@@ -1679,7 +1679,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 ## Moved to E:\GAMES\PainRecomp; CPU, slow mode and shadows revisited (26 Nov)
 - The project moved from D:\PainRecomp to E:\GAMES\PainRecomp. Hard-coded paths rewritten in 31 scripts (work\*.ps1,
   work\*.py, patches\*), .venv\pyvenv.cfg (home / executable) fixed by hand, port\build760 configured afresh (same
-  options: 0760, ThinLTO, AVX2 -- the command is in HANDOFF.md), the D:-bound build kept as port\build760_D. Full build
+  options: 0760, ThinLTO, AVX2 -- the command is in README.md, "Building"), the D:-bound build kept as port\build760_D. Full build
   ~12 min. port\build (03.43) and port\build_nolto still point at D:. Smart App Control blocked the first launch of
   the freshly linked exe once (as on 28 Oct); later launches ran.
 - CPU now, Downtown standing start view, 30 FPS (`work\cpuprof760.ps1 -Name x [-Env @{}] [-Depth n]`: PAIN_PROF over
@@ -2048,3 +2048,16 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   before PGO; a flat table + fast path would gain at most ~1 ms of a heavy frame, below what the bench resolves reliably next to PGO's
   2 ms. PAINball's two ~360 ms stops per turn change were not profiled separately (same Havok code, same exe).
 - Tools: work\pgo_train.ps1, work\burn760.ps1 (-Count n / -Stop), `-PgoDump` of musprof.ps1 / cpuprof760.ps1, `-Exe` of menu_shot.ps1.
+
+## Replays: the cache partition had no host folder (28 Nov, evening)
+- Symptom: the in-game replay could not be turned on. The log showed the one failing open of the boot:
+  `[fs] open FAIL '/dev_hdd1/cache/PAINV1/REPLAY.DAT' -> '../game/disc/cache/PAINV1/REPLAY.DAT' (flags=0x241)`.
+  PAIN mounts its system cache (cellSysCacheMount 'PAINV1') and creates REPLAY.DAT there, the replay buffer that the
+  `pain_replay2hd` thread writes. PS3_HDD1_ROOT was never set for PAIN, so /dev_hdd1 resolved into the read-only disc
+  tree (game\disc\cache, which does not exist) and the replay system stayed off.
+- Fix (port\main.cpp, 07.60 defaults): `PS3_HDD1_ROOT=../work/hdd1`. cellSysCacheMount creates work\hdd1\cache\PAINV1
+  on the first boot and answers RELAYED afterwards; REPLAY.DAT opens (fd 3). Gitignored (work/*), not packed in releases
+  (created at run time). Checked: two autorun boots (created, then kept; level loads), menu_shot boot to the main menu.
+- Not checked here: saving and watching a replay in game (autorun levels never save one: "Level was loaded through
+  autostart, not saving replay"). Video export to the XMB (cellVideoExport / cellRec, PainVideo.mp4) is a separate path.
+- Also fixed: menu_shot.ps1's default -Exe had a backspace character instead of `\b` (port<BS>uild760).

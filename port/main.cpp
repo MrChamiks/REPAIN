@@ -682,6 +682,10 @@ int main(int argc, char** argv)
     if (!getenv("PS3_CAMERA")) _putenv("PS3_CAMERA=0");
     /* game\EBOOT_0760.ELF sits outside the disc tree: mount the disc explicitly. */
     if (!getenv("PS3_VFS_ROOT")) _putenv("PS3_VFS_ROOT=../game/disc");
+    /* The CACHE partition (/dev_hdd1, cellSysCacheMount 'PAINV1') must be a writable host dir: without it
+     * /dev_hdd1 fell into the read-only disc tree, the game's replay buffer REPLAY.DAT could not be opened
+     * and the replay feature stayed off. Kept next to the saves (work\gamedata). */
+    if (!getenv("PS3_HDD1_ROOT")) _putenv("PS3_HDD1_ROOT=../work/hdd1");
 #endif
     /* Game language from the F1 overlay (lang= in repain_settings.ini: 0 = the
      * system's, then the languages PAIN ships). cellSysutil reads PS3_LANG. */
