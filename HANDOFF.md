@@ -276,7 +276,7 @@ du job 203 (voies à 70 % en moyenne, 100 % pendant les attentes) et des tâches
   - `spu_*.py` ;
   - `j203_hooks.py` ;
   - `tests\test_spu_ff.c` (bit-exactitude des flottants SPU, `cflts` compris).
-- **Mémoire de session** : `C:\Users\delab\.claude\projects\E--\memory\painrecomp-project.md` (l'ancienne mémoire liée à D: n'existe plus).
+- **Mémoire de session** : `%USERPROFILE%\.claude\projects\E--\memory\painrecomp-project.md` (l'ancienne mémoire liée à D: n'existe plus).
 
 ## Prochaine étape (interpolation) — demandée par l'utilisateur
 Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec l'interpolation. Plan prévu :
