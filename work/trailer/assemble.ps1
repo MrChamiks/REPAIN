@@ -3,7 +3,7 @@
 # with an mpv EDL and set to the main menu music (OhSnapV1.mp3), fade in / fade out. Everything is mpv (portable).
 # -Preview: libx264 ultrafast at a lower quality, for a quick look.
 param([string]$Out = 'E:\GAMES\PainRecomp\work\trailer\repain_trailer.mp4', [switch]$Preview,
-      [string[]]$Extra = @())   # extra "file,start,length" segments inserted before the end card (e.g. Free Roam)
+      [string[]]$Extra = @())   # extra "file,start,length" segments inserted before the end card
 $tr = 'E:\GAMES\PainRecomp\work\trailer'; $mpv = 'E:\TOOLS\mpv\mpv.com'
 $music = 'E:\GAMES\PainRecomp\game\disc\PS3_GAME\USRDIR\Audio\Music\Front_End\OhSnapV1.mp3'
 # card -> short clip (same format as the gameplay clips: 1280x720, 60 FPS, H.264)

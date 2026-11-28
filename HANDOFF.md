@@ -34,7 +34,7 @@ lire d'abord ce fichier, puis les sections de `NOTES.md` citées.
 4. Plus tard, **60 FPS** : par **interpolation d'images** (testé le 25 oct. : `VBLANK_HZ=119.88` donne
    57–60 FPS mais la logique du jeu va 2× trop vite, il avance d'un pas par image).
 
-L'utilisateur a jugé non pertinents le DLSS et une réécriture en Rust.
+L'utilisateur a jugé le DLSS non pertinent.
 
 ## 3. Construire, lancer, mesurer
 > **Depuis le 26 nov., seule la 07.60 existe** (build 03.43, `PlayPain.cmd`, `bench.ps1` et ses dérivés supprimés ;
@@ -439,8 +439,7 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
   Darts / Fortress / SmashLab à vérifier par les vrais menus, modes Move injouables.
 - Trailer : `work\trailer\repain_trailer.mp4` (1 min 34, 720p60, musique du menu), refait par
   `work\trailer\assemble.ps1` à partir des séquences `record_clips.ps1` et des cartons `make_cards.ps1`
-  (vidéos non versionnées). Free Roam : prototype partiel poussé (inactif sans PAIN_FREEROAM=1), voir
-  `work\free_roam_study.md` ; pas encore jouable (objet joueur/caméra non trouvés).
+  (vidéos non versionnées).
 
 ## Soirée du 27 nov. — passe CPU : le verrou des lignes réservées (détails : NOTES « CPU pass: the lock-line lock... »)
 - Trouvé : ~50 000 stores PPU par frame passaient par le chemin lent « ligne réservée par un SPU » (le marquage
