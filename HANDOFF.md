@@ -488,6 +488,5 @@ Les glitches (bavures, textures déchirées en mouvement) n'apparaissent qu'avec
 - Validé : boot_stress 4/4, capture du menu identique (0 px), capture du niveau Downtown identique hors compteur FPS.
 - Non fait : table plate pour `ps3_hle_call` / chemin rapide pour `ps3_indirect_call_impl` (~1 ms au mieux), PAINball (arrêts
   de ~360 ms au changement de tour) non profilé à part.
-- **Publié** : commit PGO poussé, release v0.760-2026.11.28b (notes `workelease
-otes.md`, zips `work\make_release.py`,
+- **Publié** : commit PGO poussé, release v0.760-2026.11.28b (notes `work\release\notes.md`, zips `work\make_release.py`,
   envoi `work\gh_release.py`).
