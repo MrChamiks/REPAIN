@@ -2189,3 +2189,14 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   PAIN_AFFINITY=FF, 6 burn760 busy loops): "renderer stuck" at t=813 s (~13 min). Same run with the fix: still to do
   (interrupted -- the user needed the machine). No regression at idle: ab760 3+3, 0.1 % vs 0.0 % frames > 34 ms;
   boot_stress 4/4.
+- RESULT: the PUTLLC fix does NOT cure it. work\soak.ps1 with the fixed exe: stalled after 0.9 min and 8.9 min (t=68 s,
+  t=543 s, in the level), 0 races caught. All three stalls (v29d and fixed) have the SAME signature: two SPU task
+  images spin in GETLLAR loops -- 20b1b8b4... func_0000BE14 on line 0x60BE3900 (00000000 00000000 FFFFFFFF FFFFFFFF)
+  and 8b4a39fe... func_0000C800 on 0x60BE3B00 (02000000 60BE3B00 00000004 00000006) -- while the main thread waits
+  in sys_event_queue_receive (func_005284D0 < func_00524028 < func_0043BD1C < func_00432C50 < func_00433104) and every
+  other thread sleeps. Everybody waits on everybody: a lost signal (who should write 0x60BE3900/3B00, or send the
+  main thread's event?). Not a full event queue: SPU sends return EBUSY correctly, no FULL in the logs.
+- The PUTLLC change stays (it closes a real hole, no cost: ab760 0.0 % > 34 ms, boot_stress 4/4).
+- Next: reproduce with soak.ps1 (1-13 min, 8 logical processors + 6 burners) and SPU_EVT_STATS=1 / PS3_FTRACE on the
+  main thread's queue (which SPU image feeds it, and when it stops), watch the two lines (SPU_ATOM_EA=60BE3900) to see
+  who last wrote them; find what func_00524028 waits for.
