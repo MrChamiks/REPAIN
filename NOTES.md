@@ -2164,3 +2164,10 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   launchers -- the SAME grabs at 30 FPS (interp 0) and 60 FPS: not the interpolation / HUD hold.
 - Open: game behaviour for that launcher, or a draw we lose? Next: RSX capture (RSX_CAP) of a no-reticle aim frame vs a
   reticle one and diff the draw lists (the ring's texture / VP); ground truth would be RPCS3 on the same launcher.
+- Found the reticle: fp 0x0D204801 (vs 25, 3 draws, a 186-vertex ring + 2 quads, blended, depth-tested), by bisecting
+  the frame's programs with PAIN_FP_EXPR=float3(1,0,1) + FP_TEX_FP and the ring's green in a tight box
+  (work\xh_bisect.ps1, cap_diff.py). In the "missing" frames the same 3 draws are there with the same state; painted
+  magenta (crosshair_move.ps1 -Env), the ring FOLLOWS THE AIM: aim held up -> a thin line at the very top of the
+  screen or gone above it; aim held down -> back at the lower centre. So it marks the predicted impact point and leaves
+  the screen when the aim is high; PAIN keeps the aim between launches, hence "after a few launches" (stick drift up
+  through a DS4 emulator would do it). Most likely the game's own behaviour, not a bug -- not compared with hardware.
