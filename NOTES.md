@@ -2112,3 +2112,19 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Checked on the secondary (portrait 1440x2560) monitor: start borderless -> window = monitor rect, no caption; Alt+Enter
   -> framed 1296x759 at its old place; Alt+Enter -> borderless again; F1 shows the row (Display section). Test pitfall:
   toggling writes work\repain_settings.ini even under REPAIN_SET_borderless.
+
+## Audio cuts on a 4-core / 8-thread laptop (29 Nov) -- hardening, not reproduced here
+- Report: audio stutters and cuts "everywhere, especially in busy areas" on an i5-10300H (4C/8T laptop). The heavy views
+  keep ~6.5-7 cores busy on this 8C/16T machine, so a 4C/8T laptop is saturated.
+- Not reproduced: Downtown with a launch every 6 s, process affinity 0xFF (4C/8T) and 0x0F (2C/4T), PS3_MUTE: the device
+  never ran dry (new underrun counter = 0) and the mixer stayed at 187.5 blocks/s. The "silent %" of AUDIO_RATE is NOT
+  a cut measure: it follows the game state (all 0 in some runs, mostly silent in others, either config).
+- Hardening anyway (cheap, standard):
+  - WASAPI device buffer 20 -> 60 ms (`AUDIO_BUFFER_MS`, 10-500): the mixer may now be late 60 ms before a cut;
+  - the cellAudio mixing thread is TIME_CRITICAL and registered with MMCSS "Pro Audio" (`AUDIO_NO_BOOST=1` = old);
+  - guest threads with priority < 512 (was < 256) get THREAD_PRIORITY_ABOVE_NORMAL: Sony's libmixer threads (400-404)
+    and PAIN's 8 stream decoders (401) now included (`PPU_BOOST_PRIO=<n>`, 0 = none);
+  - the log reports device underruns every 30 s while they happen ("[cellAudio] N audio underruns (device ran dry)"),
+    and AUDIO_RATE=1 adds the running total -- ask a player with cuts for that line.
+- No frame cost: ab760 3+3 runs, frames > 34 ms 0.4 % (old settings) vs 0.1 % (new), mean 33.3 ms both.
+- Tool: work\audiocut.ps1 -Mask <affinity> (underruns in a busy level on a limited CPU).
