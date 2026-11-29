@@ -2102,3 +2102,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Checked: a PARAM.SFO-only save -> backup, YES, YES, NO, Delete2, new-profile flow; a real autosave (menus -> Downtown
   -> pause -> Quit, `PS3_GAMEDATA_ROOT` pointed at a test folder) -> "SAVE complete", staging empty, the new save loads
   on the next boot. Tool: work\freshsave.ps1 (runs the game from an empty working folder, worktest\).
+
+## Borderless window (29 Nov)
+- F1 "Borderless window" (setting `borderless`, default 0) and Alt+Enter (WM_SYSKEYDOWN VK_RETURN, bit 29) toggle it:
+  WS_POPUP covering the monitor the window is on (MonitorFromWindow), off restores WS_OVERLAPPEDWINDOW at the saved
+  rect (or a centred framed 1280x720 when the game started borderless). Applied at start when the setting is on.
+- No swap-chain or device change: the swap chain keeps the internal resolution and DXGI stretches it to the window, as
+  it already did for a resized window. Limit: on a non-16:9 monitor the image is stretched (no letterbox yet).
+- Checked on the secondary (portrait 1440x2560) monitor: start borderless -> window = monitor rect, no caption; Alt+Enter
+  -> framed 1296x759 at its old place; Alt+Enter -> borderless again; F1 shows the row (Display section). Test pitfall:
+  toggling writes work\repain_settings.ini even under REPAIN_SET_borderless.

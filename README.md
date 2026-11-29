@@ -27,8 +27,8 @@ Requirements: Windows 10 or 11 64-bit, a DirectX 12 GPU, about 5 GB of free spac
 Controls: an XInput (Xbox) pad, or the keyboard: arrows = d-pad, Z / X / A / S = cross / circle / square / triangle,
 Q / W = L1 / R1, 1 / 2 = L2 / R2, Enter = START, Tab = SELECT.
 
-**F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync, FPS
-counter, game language (English, Français, Deutsch, Español, Italiano). **F2** opens the trophy list.
+**F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync,
+borderless window (also **Alt+Enter**), FPS counter, game language (English, Français, Deutsch, Español, Italiano). **F2** opens the trophy list.
 
 | What | Where |
 |---|---|

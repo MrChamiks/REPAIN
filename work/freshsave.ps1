@@ -28,7 +28,7 @@ for ($r = 1; $r -le $Runs; $r++) {
     "run ${r}: main menu $(if ($ok) { 'REACHED' } else { 'NOT reached' }) after $([int]((Get-Date) - $t0).TotalSeconds) s (exited: $($p.HasExited))"
     if ($ok) { Start-Sleep 15 }   # let the autosave settle
     if ($Cap -and -not $p.HasExited) { '' | Set-Content "$wt\cap$r\cap.go"; Start-Sleep 5 }
-    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue   # HasExited can be stale
     Start-Sleep 3
     Get-ChildItem -Recurse -File "$wt\gamedata" -ErrorAction SilentlyContinue | ForEach-Object { "   save: $($_.FullName.Substring($wt.Length)) $($_.Length)" } | Select-Object -First 8
 }
