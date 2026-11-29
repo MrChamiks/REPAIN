@@ -2171,3 +2171,17 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   screen or gone above it; aim held down -> back at the lower centre. So it marks the predicted impact point and leaves
   the screen when the aim is high; PAIN keeps the aim between launches, hence "after a few launches" (stick drift up
   through a DS4 emulator would do it). Most likely the game's own behaviour, not a bug -- not compared with hardware.
+
+## The picture frozen after 20-30 min (4C/8T laptop): a lost lock release in PUTLLC (29 Nov) -- fix NOT yet tested
+- stall_prof_1.txt from the player (v29d, symbolised with port\build760_exes\v29d.map -- now archived with v29d.exe):
+  ONE busy thread, an SPU task (image 8b4a39...) spinning in spu_lockline_lock / spu_wrch (a GETLLAR/PUTLLC poll that
+  never gets the lock); the game's main thread waits in sys_event_queue_receive (func_005284D0 < func_00524028 <
+  func_0043BD1C); everything else asleep. A deadlock on a guest lock word.
+- Cause (the hole the 27 Nov CPU pass noted, "~1e-6/h" on an idle 8C/16T): PUTLLC memcmp'ed the line under the
+  lock-line lock, then memcpy'd all 128 bytes; a PPU plain store on the fast path (line not reserved yet -> no lock)
+  landing between the two was written over -- a lost update, here a lock release. On a saturated 4C/8T CPU the SPU host
+  thread is preempted between memcmp and memcpy all the time, so the window is wide.
+- Fix (spu_channels.c, PUTLLC commit): write only the 8-byte words the SPU changed, each with a CAS against the reserved
+  value; a PPU store into another word survives, one into a changed word fails the CAS -> roll back the words already
+  committed, PUTLLC fails, the SPU retries ("[spu] PUTLLC ... a PPU store landed in a word being committed").
+- To do: boot_stress, matrix/ab760 (no regression), a long loaded run (PAIN_AFFINITY=FF + burn760) for the deadlock.
