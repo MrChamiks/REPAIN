@@ -2200,3 +2200,12 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Next: reproduce with soak.ps1 (1-13 min, 8 logical processors + 6 burners) and SPU_EVT_STATS=1 / PS3_FTRACE on the
   main thread's queue (which SPU image feeds it, and when it stops), watch the two lines (SPU_ATOM_EA=60BE3900) to see
   who last wrote them; find what func_00524028 waits for.
+- PPU_WWATCH on 0x60BE3900+0x280 (soakdbg1, 15 min, no stall -- the watch slows the game): the MAIN thread (tid 1)
+  is the producer of both lines: func_00523904 / func_005239B8 store 0x60BE3944..394C (Havok job queue pushes), and
+  func_0052858C stores 0x60BE3B00; the SPU tasks consume. So the lost signal is a job push or the SPU's answer.
+- Tried: every PPU store to a marked line under the lock-line lock (PPU_COH_FAST=0, PUTLLC back to its full-line
+  commit): still stalled (soaksafe1 at 4.6 min; soaksafe2 20 min clean). Not the cause either -> the fast path is ON
+  again by default (PPU_COH_FAST=0 kept as a knob), the word-wise PUTLLC reverted.
+- Open: the deadlock needs a run with the main thread's event queue traced (PS3_FTRACE / SPU_EVT_STATS without the
+  heavy store watch) to see which completion event never arrives; candidates: SPURS taskset signalling, lv2 event
+  queue wakeups, SPU interrupt mailbox (SPU_WrOutIntrMbox) under preemption.

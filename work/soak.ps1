@@ -3,12 +3,12 @@
 # Stops at the first "renderer stuck" (the watchdog's 30 s report) or after -Minutes; prints when, and how many
 # PUTLLC races the fix caught.
 param([string]$Exe = 'E:\GAMES\PainRecomp\port\build760\PainRecomp.exe', [int]$Minutes = 20, [string]$Name = 'soak',
-      [string]$Mask = 'FF', [int]$Burn = 6)
+      [string]$Mask = 'FF', [int]$Burn = 6, [hashtable]$Env = @{})
 $work = 'E:\GAMES\PainRecomp\work'
 & "$work\burn760.ps1" -Count $Burn | Out-Null
 try {
     & "$work\autorun760.ps1" -Theme AmusementPark -Name $Name -Settle 5 -Keep -Press @(0x4000) -Exe $Exe `
-       -Env @{ PAIN_AFFINITY = $Mask; PS3_MUTE = '1'; REPAIN_SET_interp = '0' } 2>$null | Out-Null
+       -Env (@{ PAIN_AFFINITY = $Mask; PS3_MUTE = '1'; REPAIN_SET_interp = '0' } + $Env) 2>$null | Out-Null
     $d = "$work\auto760_$Name"; $p = Get-Process -Id (Get-Content "$work\live.pid") -ErrorAction SilentlyContinue
     $t0 = Get-Date; $stuck = $false
     while (((Get-Date) - $t0).TotalMinutes -lt $Minutes -and $p -and -not $p.HasExited) {
