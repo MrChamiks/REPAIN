@@ -1202,11 +1202,204 @@ index f1bf945..f6118bd 100644
  
      uint32_t ng = ((uint32_t)freed << 16) | (uint16_t)(order + 1);
      if (sync_cas(mutex, _ea, &raw, sync_bswap32(ng))) {
+diff --git a/libs/system/cellMsgDialog.c b/libs/system/cellMsgDialog.c
+index ef3fae1..b79a0b7 100644
+--- a/libs/system/cellMsgDialog.c
++++ b/libs/system/cellMsgDialog.c
+@@ -221,6 +221,29 @@ s32 cellMsgDialogOpen2(CellMsgDialogType type, const char* msgString,
+             }
+             int auto_no = (forced == 2) ? msg_offers_to_abort(guest_str(msgString)) : 0;
+             int no_ = (forced == 2) ? auto_no : forced;
++            /* The same yes/no prompt asked again and again means the auto answer leads
++             * nowhere: PAIN's "Save Data is corrupted. Press Yes to Retry Loading or No
++             * to Delete existing Save Data." answered YES re-ran the same failing load
++             * forever, on the "This game saves data automatically" screen. The third
++             * identical prompt in a row (each within 30 s of the previous) is answered
++             * the other way, as a person stuck in that loop would. (cellSaveData copies a
++             * save the title calls broken aside first: <savedata root>.broken.) */
++            {
++                static unsigned s_last_hash = 0, s_repeat = 0;
++                static unsigned long long s_last_ms = 0;
++                const char* t = guest_str(msgString);
++                unsigned hsh = 2166136261u;
++                for (const char* q = t; q && *q; q++) hsh = (hsh ^ (unsigned char)*q) * 16777619u;
++                unsigned long long now = GetTickCount64();
++                s_repeat = (hsh == s_last_hash && now - s_last_ms < 30000) ? s_repeat + 1 : 1;
++                s_last_hash = hsh; s_last_ms = now;
++                if (s_repeat >= 3 && !getenv("MSGDIALOG_NO_LOOP_GUARD")) {
++                    no_ = !no_;
++                    printf("[cellMsgDialog] same yes/no prompt %u times in a row: answering %s this time\n",
++                           s_repeat, no_ ? "NO" : "YES");
++                    s_repeat = 0;
++                }
++            }
+             result = no_ ? CELL_MSGDIALOG_BUTTON_NO : CELL_MSGDIALOG_BUTTON_YES;
+             printf("[cellMsgDialog] Auto-responding: %s%s\n", no_ ? "NO" : "YES",
+                    auto_no ? " (prompt offers to abort)" : "");
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 286bf47..070b436 100644
+index 286bf47..0c2f60a 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
-@@ -531,50 +531,50 @@ static u32 savedata_content_type(const char* name)
+@@ -36,6 +36,7 @@
+ #  include <io.h>
+ #  include <direct.h>
+ #  define HOST_MKDIR(p) _mkdir(p)
++#  define HOST_RMDIR(p) _rmdir(p)
+ #  define HOST_STAT     _stat64
+ #  define HOST_STAT_T   struct __stat64
+ #else
+@@ -43,6 +44,7 @@
+ #  include <dirent.h>
+ #  include <sys/types.h>
+ #  define HOST_MKDIR(p) mkdir(p, 0755)
++#  define HOST_RMDIR(p) rmdir(p)
+ #  define HOST_STAT     stat
+ #  define HOST_STAT_T   struct stat
+ #endif
+@@ -137,6 +139,142 @@ static int dir_has_save(const char* path)
+     return HOST_STAT(sfo, &st) == 0;
+ }
+ 
++/* ---------------------------------------------------------------------------
++ * Atomic saves
++ *
++ * A save used to be written in place: PARAM.SFO first (right after the stat
++ * callback), then the data files one by one. A game closed (or failing) between
++ * the two left a folder with a PARAM.SFO and no data, which the next boot reports
++ * as isNewData=0 -- and the title's stat callback calls it broken. PAIN prints
++ * "SYS-DATA is not found", asks "Save Data is corrupted. Retry / Delete?", and
++ * with the auto-answered Retry it looped on that screen forever.
++ *
++ * A save is now built in a staging folder (<savedata root>.staging/<dir>): a copy
++ * of the current save, then this operation's PARAM.SFO and file operations. Only
++ * once all of them succeeded is it swapped in for the real folder; on any error
++ * the staging copy is dropped and the previous save is untouched. Save folders
++ * are flat (no subfolders), so the helpers below only handle files.
++ * -----------------------------------------------------------------------*/
++typedef void (*savedata_file_fn)(const char* dir, const char* name, void* ud);
++
++static void savedata_for_each_file(const char* dir, savedata_file_fn fn, void* ud)
++{
++#ifdef _WIN32
++    char search[1100];
++    snprintf(search, sizeof(search), "%s\\*", dir);
++    WIN32_FIND_DATAA fd;
++    HANDLE h = FindFirstFileA(search, &fd);
++    if (h == INVALID_HANDLE_VALUE) return;
++    do {
++        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) fn(dir, fd.cFileName, ud);
++    } while (FindNextFileA(h, &fd));
++    FindClose(h);
++#else
++    DIR* d = opendir(dir);
++    if (!d) return;
++    struct dirent* e;
++    while ((e = readdir(d)) != NULL) {
++        char p[1100];
++        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
++        HOST_STAT_T st;
++        if (HOST_STAT(p, &st) == 0 && S_ISREG(st.st_mode)) fn(dir, e->d_name, ud);
++    }
++    closedir(d);
++#endif
++}
++
++static void savedata_rm_one(const char* dir, const char* name, void* ud)
++{
++    (void)ud;
++    char p[1100];
++    snprintf(p, sizeof(p), "%s/%s", dir, name);
++    remove(p);
++}
++
++static void savedata_remove_dir(const char* dir)
++{
++    if (!dir_exists(dir)) return;
++    savedata_for_each_file(dir, savedata_rm_one, NULL);
++    HOST_RMDIR(dir);
++}
++
++static int savedata_copy_file(const char* src, const char* dst)
++{
++    FILE* in = fopen(src, "rb");
++    if (!in) return -1;
++    FILE* out = fopen(dst, "wb");
++    if (!out) { fclose(in); return -1; }
++    char buf[65536];
++    size_t n;
++    int bad = 0;
++    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
++        if (fwrite(buf, 1, n, out) != n) { bad = 1; break; }
++    if (ferror(in)) bad = 1;
++    fclose(in);
++    if (fclose(out) != 0) bad = 1;
++    return bad ? -1 : 0;
++}
++
++static void savedata_cp_one(const char* dir, const char* name, void* ud)
++{
++    char src[1100], dst[1100];
++    snprintf(src, sizeof(src), "%s/%s", dir, name);
++    snprintf(dst, sizeof(dst), "%s/%s", (const char*)ud, name);
++    if (savedata_copy_file(src, dst) != 0)
++        printf("[cellSaveData] copy failed: %s -> %s\n", src, dst);
++}
++
++static void savedata_copy_dir(const char* src, const char* dst)
++{
++    ensure_dirs(dst);
++    savedata_for_each_file(src, savedata_cp_one, (void*)dst);
++}
++
++static void savedata_side_path(char* buf, size_t n, const char* suffix, const char* name)
++{
++    adopt_gamedata_root();
++    snprintf(buf, n, "%s%s/%s", s_save_root, suffix, name);
++#ifdef _WIN32
++    for (char* p = buf; *p; p++) if (*p == '/') *p = '\\';
++#endif
++}
++
++/* Replace save_path by the finished staging folder: save -> <staging>.old,
++ * staging -> save, drop the .old. A failure leaves (or puts back) the old save. */
++static int savedata_swap_in(const char* staging, const char* save_path)
++{
++    char old[1100];
++    snprintf(old, sizeof(old), "%s.old", staging);
++    savedata_remove_dir(old);
++    int had = dir_exists(save_path);
++    if (had && rename(save_path, old) != 0) return -1;
++    if (rename(staging, save_path) != 0) {
++        if (had) rename(old, save_path);
++        return -1;
++    }
++    if (had) savedata_remove_dir(old);
++    return 0;
++}
++
++/* A save the title calls broken is copied aside (<savedata root>.broken/<dir>_<time>)
++ * before the title retries or deletes it, once per folder and session. */
++static char s_broken_dir[CELL_SAVEDATA_DIRNAME_SIZE];   /* the last save the title called broken */
++static void savedata_backup_broken(const char* save_path, const char* dirName)
++{
++    static char s_done[8][CELL_SAVEDATA_DIRNAME_SIZE];
++    strncpy(s_broken_dir, dirName, CELL_SAVEDATA_DIRNAME_SIZE - 1);
++    for (int i = 0; i < 8; i++) if (!strcmp(s_done[i], dirName)) return;
++    for (int i = 0; i < 8; i++) if (!s_done[i][0]) { strncpy(s_done[i], dirName, CELL_SAVEDATA_DIRNAME_SIZE - 1); break; }
++    time_t t = time(NULL);
++    struct tm* tm = localtime(&t);
++    char name[128], dst[1100];
++    snprintf(name, sizeof(name), "%s_%04d%02d%02d_%02d%02d%02d", dirName, tm ? tm->tm_year + 1900 : 0,
++             tm ? tm->tm_mon + 1 : 0, tm ? tm->tm_mday : 0, tm ? tm->tm_hour : 0, tm ? tm->tm_min : 0, tm ? tm->tm_sec : 0);
++    savedata_side_path(dst, sizeof(dst), ".broken", name);
++    savedata_copy_dir(save_path, dst);
++    printf("[cellSaveData] the title calls '%s' broken: copied to %s\n", dirName, dst);
++}
++
+ 
+ /* ---------------------------------------------------------------------------
+  * Guest-callback marshalling
+@@ -531,50 +669,50 @@ static u32 savedata_content_type(const char* name)
      return CELL_SAVEDATA_FILETYPE_NORMALFILE;
  }
  
@@ -1301,7 +1494,7 @@ index 286bf47..070b436 100644
  /* Enumerate files in a save directory. Returns count, fills fileList up to max. */
  static u32 enumerate_save_files(const char* save_path,
                                   CellSaveDataFileStat* fileList, u32 max)
-@@ -595,7 +595,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -595,7 +733,7 @@ static u32 enumerate_save_files(const char* save_path,
                  continue;
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -1310,7 +1503,7 @@ index 286bf47..070b436 100644
                  strncpy(fileList[count].fileName, fd.cFileName,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  ULARGE_INTEGER sz;
-@@ -632,7 +632,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -632,7 +770,7 @@ static u32 enumerate_save_files(const char* save_path,
  #endif
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -1319,7 +1512,7 @@ index 286bf47..070b436 100644
                  strncpy(fileList[count].fileName, de->d_name,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  fileList[count].st_size = (u64)st.st_size;
-@@ -660,6 +660,12 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -660,6 +798,12 @@ static u32 enumerate_save_files(const char* save_path,
      return count;
  }
  
@@ -1332,7 +1525,7 @@ index 286bf47..070b436 100644
  /* Execute file callback: read/write/delete files in the save directory */
  static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
  {
-@@ -705,12 +711,15 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -705,12 +849,15 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
          size_t got = fread(set->fileBuf, 1, read_size, fp);
          int failed = ferror(fp);
          if (fclose(fp) != 0) failed = 1;
@@ -1348,7 +1541,7 @@ index 286bf47..070b436 100644
          const char* mode;
          if (set->fileOperation == CELL_SAVEDATA_FILEOP_WRITE && set->fileOffset == 0) {
              mode = "wb";
-@@ -737,8 +746,8 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -737,8 +884,8 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
          size_t wrote = fwrite(set->fileBuf, 1, write_size, fp);
          int failed = wrote != write_size;
          if (fclose(fp) != 0) failed = 1;
@@ -1358,6 +1551,102 @@ index 286bf47..070b436 100644
 +            pfd_add(save_path, name);
          return failed ? CELL_SAVEDATA_ERROR_ACCESS_ERROR : (s32)wrote;
      }
+ 
+@@ -933,19 +1080,33 @@ static s32 savedata_execute(const char* dirName, int is_save,
+ 
+     if (cbResult.result < 0) {
+         printf("[cellSaveData] stat callback returned error %d\n", cbResult.result);
++        if (!is_new && cbResult.result == CELL_SAVEDATA_CBRESULT_ERR_BROKEN)
++            savedata_backup_broken(save_path, dirName);
+         free(fileList);
+         if (cbResult.result == CELL_SAVEDATA_CBRESULT_ERR_NODATA)
+             return CELL_SAVEDATA_ERROR_NODATA;
+         return CELL_SAVEDATA_ERROR_CBRESULT;
+     }
+ 
++    /* A save is built in a staging copy and swapped in at the end (see
++     * "Atomic saves"); a load works on the folder itself. */
++    char staging[1024];
++    const char* work_path = save_path;
++    if (is_save) {
++        savedata_side_path(staging, sizeof(staging), ".staging", dirName);
++        savedata_remove_dir(staging);
++        if (!is_new) savedata_copy_dir(save_path, staging);
++        else ensure_dirs(staging);
++        work_path = staging;
++    }
++
+     /* Write PARAM.SFO if stat set provided params and we're saving */
+     if (is_save && statSet.setParam) {
+-        ensure_dirs(save_path);
++        ensure_dirs(work_path);
+         CellSaveDataSystemFileParam params;
+         memcpy(&params, statSet.setParam, sizeof(params));
+         params.attribute = ps3_bswap32(params.attribute);
+-        write_param_sfo(save_path, &params);
++        write_param_sfo(work_path, &params);
+     }
+ 
+     /* Each NEXT callback requests one operation. LAST ends the sequence;
+@@ -957,12 +1118,16 @@ static s32 savedata_execute(const char* dirName, int is_save,
+             cbResult.result = dispatch_func_file((u32)(uintptr_t)funcFile,
+                                                  &callback_userdata, exc_size, &fileSet);
+             if (cbResult.result != CELL_SAVEDATA_CBRESULT_OK_NEXT) break;
+-            s32 exc = process_file_op(save_path, &fileSet);
++            s32 exc = process_file_op(work_path, &fileSet);
+             printf("[cellSaveData] file op=%u type=%u name='%s' off=%u size=%u buf=%u -> %d\n",
+                    fileSet.fileOperation, fileSet.fileType,
+                    fileSet.fileName ? fileSet.fileName : "", fileSet.fileOffset,
+                    fileSet.fileSize, fileSet.fileBufSize, exc);
+-            if (exc < 0) { free(fileList); return exc; }
++            if (exc < 0) {
++                free(fileList);
++                if (is_save) savedata_remove_dir(staging);   /* the previous save stays as it was */
++                return exc;
++            }
+             exc_size = (u32)exc;
+         }
+     }
+@@ -970,11 +1135,19 @@ static s32 savedata_execute(const char* dirName, int is_save,
+     free(fileList);
+ 
+     if (cbResult.result < 0) {
++        if (is_save) savedata_remove_dir(staging);
+         if (cbResult.result == CELL_SAVEDATA_CBRESULT_ERR_NODATA)
+             return CELL_SAVEDATA_ERROR_NODATA;
+         return CELL_SAVEDATA_ERROR_CBRESULT;
+     }
+ 
++    if (is_save && savedata_swap_in(staging, save_path) != 0) {
++        /* could not swap folders (a file held open?): fall back to copying over */
++        printf("[cellSaveData] swap of '%s' failed: copying the files in place\n", dirName);
++        savedata_copy_dir(staging, save_path);
++        savedata_remove_dir(staging);
++    }
++
+     printf("[cellSaveData] %s complete for '%s'\n",
+            is_save ? "SAVE" : "LOAD", dirName);
+     return CELL_OK;
+@@ -1303,8 +1476,18 @@ s32 cellSaveDataDelete2(u32 container)
+ {
+     printf("[cellSaveData] Delete2(container=%u)\n", container);
+ 
+-    /* Without a directory name we can't delete anything meaningful.
+-       This variant typically shows a UI for deletion - just succeed. */
++    /* On hardware this opens the system's "delete save data" list and the player
++     * picks. There is no list here: a title that just called a save broken and
++     * then asks to delete (PAIN: "Save Data is corrupted ... No to Delete existing
++     * Save Data") gets THAT save deleted -- it was copied to <savedata root>.broken
++     * first. Otherwise nothing is deleted. */
++    if (s_broken_dir[0]) {
++        char path[1024];
++        build_save_path(path, sizeof(path), s_broken_dir);
++        savedata_remove_dir(path);
++        printf("[cellSaveData] Delete2: removed the broken save '%s' (backup in savedata.broken)\n", s_broken_dir);
++        s_broken_dir[0] = '\0';
++    }
+     return CELL_OK;
+ }
  
 diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
 index 2176d38..266c9d6 100644

@@ -2083,3 +2083,22 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   /dev_hdd1 = ../work/hdd1 with REPLAY.DAT open).
 - Test pitfall: PS3_VFS_ROOT pointed elsewhere breaks the lifted level images (`<vfs root>/../prx760_lifted`): test a
   different disc by swapping the `game\disc` folder, not with PS3_VFS_ROOT.
+
+## Saves: "Save Data is corrupted" loop on the second launch (29 Nov)
+- Players' report: frozen on "This game saves data automatically..." on every launch after the first. Log: Pain_Auto_Load
+  -> AutoLoad2 'NPUA80073PAINSAVE' (isNewData=0) -> the game's stat callback prints "SYS-DATA is not found", returns
+  ERR_BROKEN (-3) -> "Save Data is corrupted. Press Yes to Retry Loading or No to Delete existing Save Data." ->
+  cellMsgDialog auto-answered YES -> the same load again, forever. (The folder name NPUA80073 is the game's own choice.)
+- Cause: a save folder with PARAM.SFO but no SYS-DATA. cellSaveData wrote PARAM.SFO right after the stat callback and the
+  data files afterwards, in place: a game closed (or a write failing) in between left exactly that.
+- Fixes (ps3recomp cellSaveData.c, cellMsgDialog.c):
+  - atomic saves: built in `<savedata root>.staging/<dir>` (a copy of the current save + this operation), swapped in only
+    after every file operation succeeded; on error the previous save is untouched;
+  - a save the title calls broken is copied to `<savedata root>.broken/<dir>_<time>` first (once per session);
+  - cellSaveDataDelete2 (the system "delete saves" list on hardware) deletes the save the title just called broken;
+  - the third identical yes/no prompt in a row (each within 30 s) is answered the other way
+    (`MSGDIALOG_NO_LOOP_GUARD=1` turns this off). PAIN then deletes the broken save and starts as a new profile (the
+    online user agreement screen, as on a first launch).
+- Checked: a PARAM.SFO-only save -> backup, YES, YES, NO, Delete2, new-profile flow; a real autosave (menus -> Downtown
+  -> pause -> Quit, `PS3_GAMEDATA_ROOT` pointed at a test folder) -> "SAVE complete", staging empty, the new save loads
+  on the next boot. Tool: work\freshsave.ps1 (runs the game from an empty working folder, worktest\).
