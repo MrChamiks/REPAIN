@@ -2154,3 +2154,13 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   affinity, main.cpp) at FF = 8 logical processors, ab760 3+3: extra lanes 34.6 ms mean / > 40 ms 6.1 %; none 37.4 ms /
   31 %. Worse without -> reverted; the lanes stay on everywhere. 4C/8T here (a desktop CPU) already misses 26 % of the
   33.3 ms frames in the heavy view: such a laptop is below what this build needs in heavy scenes.
+
+## Aiming reticle missing in Area 51 (29 Nov) -- reproduced, cause not found yet
+- Report: the reticle "disappears pretty much all the time after a few launches" (Area 51 free play; the player's
+  grab: Jarvis seated on the blue/white launcher with the "x2" badge, no reticle).
+- work\crosshair.ps1 (no aiming): reticle present at every return to the aiming view, 4+ launches, 60 FPS.
+  work\crosshair_move.ps1 (d-pad held up/left/right/down between launches) + work\xh_scan.ps1 (seat / ring pixel counts):
+  the reticle is missing on that "x2" launcher and while Jarvis lies on the rail, present on the plain and "x5" rail
+  launchers -- the SAME grabs at 30 FPS (interp 0) and 60 FPS: not the interpolation / HUD hold.
+- Open: game behaviour for that launcher, or a draw we lose? Next: RSX capture (RSX_CAP) of a no-reticle aim frame vs a
+  reticle one and diff the draw lists (the ring's texture / VP); ground truth would be RPCS3 on the same launcher.
