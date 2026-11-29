@@ -2128,3 +2128,14 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
     and AUDIO_RATE=1 adds the running total -- ask a player with cuts for that line.
 - No frame cost: ab760 3+3 runs, frames > 34 ms 0.4 % (old settings) vs 0.1 % (new), mean 33.3 ms both.
 - Tool: work\audiocut.ps1 -Mask <affinity> (underruns in a busy level on a limited CPU).
+
+## Saves, take 2: the FIRST save of a new profile failed (29 Nov)
+- After the atomic-save release a player had no save at all (only an empty savedata.staging). Reproduced with
+  work\newprofile.ps1 (empty gamedata: agreement -> title -> tutorial -> pause -> Quit): PAIN's first AutoSave2 writes
+  CONTENT_ICON0 (type 2) and CONTENT_PIC1 (type 4) with size 0 and no buffer, and process_file_op refused them
+  (CELL_SAVEDATA_ERROR_PARAM) -> the save failed. THIS was the original cause of the "corrupted" saves: the old
+  in-place code had already written PARAM.SFO and never got to SYS-DATA. Saves of an existing profile never write the
+  icons, so they always worked (and the earlier test missed it).
+- Fix: an empty write (size 0, no buffer) is a no-op for the content files and an empty file for normal/secure files.
+  The swap also creates the savedata folder first (a first save failed the rename and fell back to the copy).
+- Checked with newprofile.ps1: SAVE complete (icons -> 0, SYS-DATA 131072), clean swap, second launch LOAD complete.

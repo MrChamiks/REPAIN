@@ -1326,7 +1326,7 @@ index ef3fae1..b79a0b7 100644
              printf("[cellMsgDialog] Auto-responding: %s%s\n", no_ ? "NO" : "YES",
                     auto_no ? " (prompt offers to abort)" : "");
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 286bf47..0c2f60a 100644
+index 286bf47..fd73e59 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
 @@ -36,6 +36,7 @@
@@ -1345,7 +1345,7 @@ index 286bf47..0c2f60a 100644
  #  define HOST_STAT     stat
  #  define HOST_STAT_T   struct stat
  #endif
-@@ -137,6 +139,142 @@ static int dir_has_save(const char* path)
+@@ -137,6 +139,144 @@ static int dir_has_save(const char* path)
      return HOST_STAT(sfo, &st) == 0;
  }
  
@@ -1456,6 +1456,8 @@ index 286bf47..0c2f60a 100644
 +    char old[1100];
 +    snprintf(old, sizeof(old), "%s.old", staging);
 +    savedata_remove_dir(old);
++    adopt_gamedata_root();
++    ensure_dirs(s_save_root);   /* a first save: the savedata folder itself may not exist yet */
 +    int had = dir_exists(save_path);
 +    if (had && rename(save_path, old) != 0) return -1;
 +    if (rename(staging, save_path) != 0) {
@@ -1488,7 +1490,7 @@ index 286bf47..0c2f60a 100644
  
  /* ---------------------------------------------------------------------------
   * Guest-callback marshalling
-@@ -531,50 +669,50 @@ static u32 savedata_content_type(const char* name)
+@@ -531,50 +671,50 @@ static u32 savedata_content_type(const char* name)
      return CELL_SAVEDATA_FILETYPE_NORMALFILE;
  }
  
@@ -1583,7 +1585,7 @@ index 286bf47..0c2f60a 100644
  /* Enumerate files in a save directory. Returns count, fills fileList up to max. */
  static u32 enumerate_save_files(const char* save_path,
                                   CellSaveDataFileStat* fileList, u32 max)
-@@ -595,7 +733,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -595,7 +735,7 @@ static u32 enumerate_save_files(const char* save_path,
                  continue;
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -1592,7 +1594,7 @@ index 286bf47..0c2f60a 100644
                  strncpy(fileList[count].fileName, fd.cFileName,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  ULARGE_INTEGER sz;
-@@ -632,7 +770,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -632,7 +772,7 @@ static u32 enumerate_save_files(const char* save_path,
  #endif
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -1601,7 +1603,7 @@ index 286bf47..0c2f60a 100644
                  strncpy(fileList[count].fileName, de->d_name,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  fileList[count].st_size = (u64)st.st_size;
-@@ -660,6 +798,12 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -660,6 +800,12 @@ static u32 enumerate_save_files(const char* save_path,
      return count;
  }
  
@@ -1614,7 +1616,28 @@ index 286bf47..0c2f60a 100644
  /* Execute file callback: read/write/delete files in the save directory */
  static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
  {
-@@ -705,12 +849,15 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -674,9 +820,19 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+     case CELL_SAVEDATA_FILETYPE_NORMALFILE: break;
+     default: return CELL_SAVEDATA_ERROR_PARAM;
+     }
++    /* An empty write (size 0, no buffer) is accepted as a no-op for the content files (icon,
++     * picture, sound: "this save has none") and as an empty file otherwise. PAIN's FIRST save
++     * writes ICON0 that way; refusing it with ERROR_PARAM failed the whole save, which used to
++     * leave a PARAM.SFO without SYS-DATA (the "Save Data is corrupted" loop on the next boot). */
++    const int empty_write = (set->fileOperation == CELL_SAVEDATA_FILEOP_WRITE ||
++                             set->fileOperation == CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC) &&
++                            set->fileSize == 0 && !set->fileBuf;
++    if (empty_write && set->fileType != CELL_SAVEDATA_FILETYPE_SECUREFILE &&
++        set->fileType != CELL_SAVEDATA_FILETYPE_NORMALFILE)
++        return 0;
+     if (!name || !name[0] || strnlen(name, CELL_SAVEDATA_FILENAME_SIZE) == CELL_SAVEDATA_FILENAME_SIZE ||
+         strchr(name, '/') || strchr(name, '\\') || !strcmp(name, ".") || !strcmp(name, "..") ||
+-        (set->fileOperation != CELL_SAVEDATA_FILEOP_DELETE && !set->fileBuf))
++        (set->fileOperation != CELL_SAVEDATA_FILEOP_DELETE && !set->fileBuf && !empty_write))
+         return CELL_SAVEDATA_ERROR_PARAM;
+     char file_path[1024];
+     snprintf(file_path, sizeof(file_path), "%s/%s", save_path, name);
+@@ -705,12 +861,15 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
          size_t got = fread(set->fileBuf, 1, read_size, fp);
          int failed = ferror(fp);
          if (fclose(fp) != 0) failed = 1;
@@ -1630,7 +1653,7 @@ index 286bf47..0c2f60a 100644
          const char* mode;
          if (set->fileOperation == CELL_SAVEDATA_FILEOP_WRITE && set->fileOffset == 0) {
              mode = "wb";
-@@ -737,8 +884,8 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -737,8 +896,8 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
          size_t wrote = fwrite(set->fileBuf, 1, write_size, fp);
          int failed = wrote != write_size;
          if (fclose(fp) != 0) failed = 1;
@@ -1641,7 +1664,7 @@ index 286bf47..0c2f60a 100644
          return failed ? CELL_SAVEDATA_ERROR_ACCESS_ERROR : (s32)wrote;
      }
  
-@@ -933,19 +1080,33 @@ static s32 savedata_execute(const char* dirName, int is_save,
+@@ -933,19 +1092,33 @@ static s32 savedata_execute(const char* dirName, int is_save,
  
      if (cbResult.result < 0) {
          printf("[cellSaveData] stat callback returned error %d\n", cbResult.result);
@@ -1677,7 +1700,7 @@ index 286bf47..0c2f60a 100644
      }
  
      /* Each NEXT callback requests one operation. LAST ends the sequence;
-@@ -957,12 +1118,16 @@ static s32 savedata_execute(const char* dirName, int is_save,
+@@ -957,12 +1130,16 @@ static s32 savedata_execute(const char* dirName, int is_save,
              cbResult.result = dispatch_func_file((u32)(uintptr_t)funcFile,
                                                   &callback_userdata, exc_size, &fileSet);
              if (cbResult.result != CELL_SAVEDATA_CBRESULT_OK_NEXT) break;
@@ -1696,7 +1719,7 @@ index 286bf47..0c2f60a 100644
              exc_size = (u32)exc;
          }
      }
-@@ -970,11 +1135,19 @@ static s32 savedata_execute(const char* dirName, int is_save,
+@@ -970,11 +1147,19 @@ static s32 savedata_execute(const char* dirName, int is_save,
      free(fileList);
  
      if (cbResult.result < 0) {
@@ -1716,7 +1739,7 @@ index 286bf47..0c2f60a 100644
      printf("[cellSaveData] %s complete for '%s'\n",
             is_save ? "SAVE" : "LOAD", dirName);
      return CELL_OK;
-@@ -1303,8 +1476,18 @@ s32 cellSaveDataDelete2(u32 container)
+@@ -1303,8 +1488,18 @@ s32 cellSaveDataDelete2(u32 container)
  {
      printf("[cellSaveData] Delete2(container=%u)\n", container);
  
