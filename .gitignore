@@ -13,6 +13,8 @@
 !/port/
 !/work/
 !/game/
+!/launcher/
+/launcher/build/
 
 # the base game is NOT in the repository: each player builds game/disc from their own copy (InstallPain.cmd)
 /game/disc/
@@ -54,3 +56,5 @@ __pycache__/
 
 # 07.60's generated sources ARE versioned (26 Nov): the lifted EBOOT (work/recompiled760), the lifted level
 # scripts (port/prx760, ~505 MB of C++, rebuilt by work/build_level_prx.py) and their images (game/prx760_lifted).
+/launcher/shots/
+/launcher/mockup*.png

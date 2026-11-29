@@ -14,13 +14,17 @@ Direct3D 12 renderer in place of the RSX. It is not an emulator.
 
 ## Play
 
-1. Download both assets of the latest **[release](https://github.com/MrChamiks/REPAIN/releases)**:
-   `REPAIN-760-1-programme.zip` and `REPAIN-760-2-update.zip`.
-2. Extract them **into the same folder** (for example `C:\Games\REPAIN`; avoid `Program Files` and OneDrive).
-3. Run **`InstallPain.cmd`** and select your PAIN disc image. The installer copies the game files and checks every
-   one of them against a clean PAIN (Europe) disc. It takes about a minute.
-4. Run **`PlayPain760.cmd`**. The **first launch** installs the game data from the disc, as the PS3 did. This takes
-   a few minutes and happens only once: let it finish.
+1. Download `REPAIN-760-1-programme.zip` from the latest **[release](https://github.com/MrChamiks/REPAIN/releases)**
+   and extract it into a folder (for example `C:\Games\REPAIN`; avoid `Program Files` and OneDrive).
+2. Run **`REPAIN.exe`** (the launcher) and follow its buttons:
+   **DOWNLOAD GAME DATA** fetches and installs `REPAIN-760-2-update.zip` (1.3 GB); **INSTALL GAME** asks for your
+   PAIN disc image, copies the game files and checks every one of them against a clean PAIN (Europe) disc (about a
+   minute).
+3. Click **PLAY**. The **first launch** installs the game data from the disc, as the PS3 did. This takes a few
+   minutes and happens only once: let it finish.
+
+Without the launcher: extract both release zips into the same folder, run `InstallPain.cmd` once, then
+`PlayPain760.cmd`.
 
 Requirements: Windows 10 or 11 64-bit, a DirectX 12 GPU, about 5 GB of free space.
 
@@ -38,7 +42,8 @@ borderless window (also **Alt+Enter**), FPS counter, game language (English, Fra
 | Replays (the game's cache) | `work\hdd1` |
 | Log (attach it to bug reports) | `work\last_run760.log` |
 
-To update REPAIN, extract the new release over your folder: your game files, saves and settings are kept.
+To update REPAIN, click **UPDATE** in the launcher when it shows a new release (or extract the new release over
+your folder): your game files, saves and settings are kept.
 
 ### What you get
 - The last title update (07.60): every theme (Downtown, Amusement Park, Gym, Movie Lot, Area 51, Fortress,
@@ -93,8 +98,16 @@ after any new lift: build with `-DPAIN_PGO=GEN` in a separate folder, run `work\
 `git -C ps3recomp diff`, then append the untracked files (`tools/ppu_regcache.py`, `libs/network/sceAd.[ch]`,
 `libs/system/cellSearch.[ch]`) with `git diff --no-index /dev/null <file>`.
 
-**Release.** `work\make_release.py` packs the two zips into `work\release`; `work\gh_release.py <tag> <title>
-work\release\notes.md work\release\*.zip` creates the GitHub release and uploads them.
+**Launcher.** `launcher\` holds `REPAIN.exe` (Win32 + GDI+, WinHTTP update check, tar.exe extraction); build it
+with the same toolchain, see `launcher\README.md`:
+
+    cmake -S launcher -B launcher/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=<repo>/port/toolchain-portable.cmake
+    cmake --build launcher/build
+
+**Release.** Build the launcher first, then `work\make_release.py --tag <tag>` packs the two zips into
+`work\release` (`REPAIN.exe`, `launcher.ini` and `version.txt` = the tag go into the programme zip);
+`work\gh_release.py <tag> <title> work\release\notes.md work\release\*.zip` creates the GitHub release with the
+same tag and uploads them.
 
 ## About
 

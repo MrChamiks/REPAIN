@@ -1,0 +1,32 @@
+// launcher.rc -- REPAIN.exe resources: icon, background image, manifest, version info.
+// No #include of windows.h: llvm-rc runs without the SDK include path, so the resource types are numeric.
+#include "resource.h"
+
+IDI_REPAIN      ICON    "repain.ico"
+IDR_BACKGROUND  RCDATA  "../background.png"
+1               24      "repain.manifest"   // RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID
+
+1 VERSIONINFO
+FILEVERSION     1, 0, 0, 0
+PRODUCTVERSION  1, 0, 0, 0
+FILEOS          0x40004   // VOS_NT_WINDOWS32
+FILETYPE        0x1       // VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "REPAIN"
+            VALUE "FileDescription",  "REPAIN Launcher"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "REPAIN"
+            VALUE "OriginalFilename", "REPAIN.exe"
+            VALUE "ProductName",      "REPAIN"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
