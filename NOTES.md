@@ -2185,3 +2185,7 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
   value; a PPU store into another word survives, one into a changed word fails the CAS -> roll back the words already
   committed, PUTLLC fails, the SPU retries ("[spu] PUTLLC ... a PPU store landed in a word being committed").
 - To do: boot_stress, matrix/ab760 (no regression), a long loaded run (PAIN_AFFINITY=FF + burn760) for the deadlock.
+- Reproduced with the OLD exe (v29d) on this machine: work\soak.ps1 (Amusement Park, a launch every 8 s,
+  PAIN_AFFINITY=FF, 6 burn760 busy loops): "renderer stuck" at t=813 s (~13 min). Same run with the fix: still to do
+  (interrupted -- the user needed the machine). No regression at idle: ab760 3+3, 0.1 % vs 0.0 % frames > 34 ms;
+  boot_stress 4/4.
