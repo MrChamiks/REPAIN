@@ -657,6 +657,15 @@ int main(int argc, char** argv)
      * waits on every frame): 07.60 Downtown standing start view, 3 runs each,
      * missed frames (> 34 ms) 112-120 -> 53-56 of ~230 (27 Oct). Three more was
      * unstable (52, 118). */
+    /* PAIN_AFFINITY=<hex mask>: run on those logical processors only (tests: 0xFF = a 4-core / 8-thread CPU). */
+    if (const char* af = getenv("PAIN_AFFINITY")) {
+        const DWORD_PTR m = (DWORD_PTR)strtoull(af, NULL, 16);
+        if (m && SetProcessAffinityMask(GetCurrentProcess(), m))
+            fprintf(stderr, "[pain] PAIN_AFFINITY: process limited to mask 0x%llX\n", (unsigned long long)m);
+    }
+    /* The extra lanes also pay off on a 4C/8T CPU, oversubscribed or not: PAIN_AFFINITY=FF (8 logical
+     * processors), Downtown standing start, 3+3 runs: with them mean frame 34.6 ms, > 40 ms 6 %; without
+     * (SPURS_EXTRA_SPUS=none) 37.4 ms, 31 % (29 Nov). So they stay on everywhere. */
     if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2");
     /* One vertex-fetch worker instead of 3: the heavy view is CPU-saturated (8C/16T,
      * ~12 hot threads), and the two extra workers cost the SPU lanes and the main

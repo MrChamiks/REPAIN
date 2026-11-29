@@ -2139,3 +2139,18 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Fix: an empty write (size 0, no buffer) is a no-op for the content files and an empty file for normal/secure files.
   The swap also creates the savedata folder first (a first save failed the rename and fell back to the copy).
 - Checked with newprofile.ps1: SAVE complete (icons -> 0, SYS-DATA 131072), clean swap, second launch LOAD complete.
+
+## A 4C/8T laptop (i5-10300H + GTX 1650 Ti): what its logs say (29 Nov)
+- The same player reports audio stutter (still after 2026.11.29b), a picture frozen after ~28 min, Speed Oocher
+  freezing on a second load, and a black Pain Reunion (Gym) loading screen.
+- Audio: with the 2026.11.29b build the log shows NO device underrun -- the cuts are the game producing its audio late
+  (SCREAM / SPU side), not the device running dry.
+- Speed Oocher: before the freeze, hundreds of "RemoveWorkload(wid=0|8) still BUSY" (SPURS workloads slow to shut down),
+  then a FIFO recovery (the "<-- bad word" in [FIFODUMP] only marks where get stood; 0x00041680 is a valid method).
+  Runs fine here (autorun PlatLabs SpeedOocherRule1Track1, 60 FPS).
+- Pain Reunion loading screen (GymFreePlay): renders correctly here through the real menus (photos + sketched paper).
+  Nothing failing in the player's logs (texture heaps grow normally); not reproduced.
+- Tried: no extra SPU lanes below 12 logical processors. Measured with the new PAIN_AFFINITY=<hex mask> (process
+  affinity, main.cpp) at FF = 8 logical processors, ab760 3+3: extra lanes 34.6 ms mean / > 40 ms 6.1 %; none 37.4 ms /
+  31 %. Worse without -> reverted; the lanes stay on everywhere. 4C/8T here (a desktop CPU) already misses 26 % of the
+  33.3 ms frames in the heavy view: such a laptop is below what this build needs in heavy scenes.
