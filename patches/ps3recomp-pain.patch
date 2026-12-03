@@ -1797,7 +1797,7 @@ index 2176d38..266c9d6 100644
  
  s32 cellSysCacheClear(void)
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index efad9b9..db55cc1 100644
+index efad9b9..cec630b 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -8,6 +8,7 @@
@@ -2083,7 +2083,23 @@ index efad9b9..db55cc1 100644
              /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
               * this word into the FIFO instead of calling any import. Fire the
               * flip (status/count/handler) and STOP this drain so the ticker's
-@@ -2010,27 +2169,31 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1996,7 +2155,14 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                    * patch time to arrive, and resync only for a park that
+                    * has stood with the same put for longer than any title
+                    * takes between the two stores. */
+-                  if (put != s_fifo_getoff) {
++                  /* GCM_PARK_RESYNC=0: never give up on a park -- wait for the patch,
++                   * as the real RSX does. PAIN appends its command blocks over the
++                   * park in place; a frame slower than the grace lost the rest of its
++                   * commands and its fence, and the title waited on that label for ever. */
++                  static int park_resync = -1;
++                  if (park_resync < 0) { const char* e = getenv("GCM_PARK_RESYNC");
++                                         park_resync = (e && *e == '0') ? 0 : 1; }
++                  if (park_resync && put != s_fifo_getoff) {
+                       extern unsigned long long ps3_ms_now(void);
+                       static u32 park_off, park_put;
+                       static unsigned long long park_since;
+@@ -2010,27 +2176,31 @@ static void gcm_rsx_process_fifo_unlocked(void)
                        }
                    }
                    why = "parked";
@@ -2116,7 +2132,7 @@ index efad9b9..db55cc1 100644
              s_fifo_getoff = s_fifo_calloff;
              s_fifo_calloff = 0;
              continue;
-@@ -2096,6 +2259,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2096,6 +2266,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                           * its own `put` equals it, which a snapshot from
                           * before the RELEASE never does. GCM_GET_EQ_PUT keeps
                           * publishing put at the end of the pass instead. */
@@ -2124,7 +2140,7 @@ index efad9b9..db55cc1 100644
                          if (!gcm_get_eq_put())
                              vm_write32(GCM_CONTROL_GUEST_ADDR + 4, s_fifo_getoff + 4 + count * 4);
                          atomic_thread_fence(memory_order_release);
-@@ -2137,6 +2301,27 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2137,6 +2308,27 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_fifo_getoff += 4 + count * 4;
                  continue;
              }
@@ -2152,7 +2168,7 @@ index efad9b9..db55cc1 100644
              for (u32 i = 0; i < count; i++) {
                  u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);
                  if (!dea) break;
-@@ -2297,26 +2482,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2297,26 +2489,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                       * reports "visible" -- the conservative answer; reading 0
                       * tells the title every queried object is occluded. */
                      if (m == 0x1A8) s_report_dma = vm_read32(dea);
@@ -2180,7 +2196,7 @@ index efad9b9..db55cc1 100644
                  } else
                      gcm_2d_method(subch, m, vm_read32(dea));
                  }
-@@ -2403,6 +2569,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2403,6 +2576,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * per tick (gcm_ref_push/gcm_ref_publish_one above) so every SET_REFERENCE
       * value stays observable to equality-waiters. The wrap recycle path polls
       * the drained EA. */
@@ -2191,7 +2207,7 @@ index efad9b9..db55cc1 100644
      if (getenv("GCM_DRAINDBG")) {
          static int n2 = 0;
          if (n2++ % s_drain_every == 0)
-@@ -2502,9 +2672,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2502,9 +2679,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * to answer one question for a title that reports its ring full while the
       * walker says it is drained: is the title reading `get`, or something else?
       * If the overflow survives this, `get` is not what it consults. */
@@ -2210,7 +2226,7 @@ index efad9b9..db55cc1 100644
      gcm_ref_publish_one();
      ReleaseSRWLockExclusive(&s_ref_pub_lock);
  }
-@@ -2671,8 +2850,32 @@ u32 cellGcm_display_buffer_count(void)
+@@ -2671,8 +2857,32 @@ u32 cellGcm_display_buffer_count(void)
      return n;
  }
  
@@ -2243,7 +2259,7 @@ index efad9b9..db55cc1 100644
      /* GCM_FLIPCOUNT=1: every flip, with a timestamp. FLIP_DBG caps at 20 lines,
       * which answers "did it ever flip?" and not "is it still flipping, and how
       * fast?" -- the question that matters when a title stops appearing on
-@@ -3045,7 +3248,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
+@@ -3045,7 +3255,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
           * is mapped. */
          IoMapping* m = find_free_mapping();
          if (m) {
@@ -2252,7 +2268,7 @@ index efad9b9..db55cc1 100644
              s_io_mapping_count++;
          } else {
              printf("[cellGcmSys] WARNING: auto-map has no free IO mapping slot; "
-@@ -3147,7 +3350,7 @@ s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
+@@ -3147,7 +3357,7 @@ s32 cellGcmMapMainMemory(u32 ea, u32 size, u32* offset)
      mapping->ea     = ea;
      mapping->io     = io_offset;
      mapping->size   = size;
@@ -2261,7 +2277,7 @@ index efad9b9..db55cc1 100644
      s_io_mapping_count++;
  
      populate_offset_table(ea, io_offset, size);
-@@ -3186,7 +3389,7 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
+@@ -3186,7 +3396,7 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
      mapping->ea     = ea;
      mapping->io     = io;
      mapping->size   = size;
@@ -2270,7 +2286,7 @@ index efad9b9..db55cc1 100644
      s_io_mapping_count++;
  
      populate_offset_table(ea, io, size);
-@@ -4035,7 +4238,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
+@@ -4035,7 +4245,7 @@ void cellGcm_syscall_iomap(u32 ea, u32 io, u32 size)
       * count then indexes a live slot. */
      IoMapping* m = find_free_mapping();
      if (m) {
@@ -2279,7 +2295,7 @@ index efad9b9..db55cc1 100644
          s_io_mapping_count++;
      }
      if (!s_config.ioSize) { s_config.ioAddress = ea; s_config.ioSize = size; }
-@@ -4054,6 +4257,7 @@ void cellGcm_syscall_iounmap(u32 io, u32 size)
+@@ -4054,6 +4264,7 @@ void cellGcm_syscall_iounmap(u32 io, u32 size)
   * from a stale offset through whatever the driver has since overwritten. */
  void cellGcm_syscall_set_fifo(u32 put, u32 get)
  {
@@ -2288,13 +2304,35 @@ index efad9b9..db55cc1 100644
      vm_write32(GCM_CONTROL_GUEST_ADDR + 4, get);
      s_fifo_getoff  = get;
 diff --git a/libs/video/cellVideoOut.c b/libs/video/cellVideoOut.c
-index c67a6ea..46fa4a1 100644
+index c67a6ea..8d5c255 100644
 --- a/libs/video/cellVideoOut.c
 +++ b/libs/video/cellVideoOut.c
-@@ -253,3 +253,15 @@ s32 cellVideoOutGetResolutionAvailability(u32 videoOut, u32 resolutionId,
-            videoOut, resolutionId);
-     return (videoOut == CELL_VIDEO_OUT_PRIMARY) ? 1 : 0;
- }
+@@ -9,6 +9,7 @@
+ #include "ps3emu/endian.h"
+ #include "../../runtime/ppu/ppu_memory.h"   /* vm_base (guest mem) */
+ #include <stdio.h>
++#include <stdlib.h>   /* getenv (PS3_VIDEO_3D) */
+ #include <string.h>
+ #include <stdint.h>
+ 
+@@ -249,7 +250,26 @@ s32 cellVideoOutGetResolutionAvailability(u32 videoOut, u32 resolutionId,
+                                           u32 aspect, u32 option)
+ {
+     (void)aspect; (void)option;
+-    printf("[cellVideoOut] GetResolutionAvailability(out=%u, res=%u) -> 1\n",
+-           videoOut, resolutionId);
+-    return (videoOut == CELL_VIDEO_OUT_PRIMARY) ? 1 : 0;
++    /* The stereoscopic 3D frame-packing modes (0x81-0x8B) need a 3D TV. Reporting
++     * them available made PAIN 07.60 run its "3D" modes (Fortress, Darts) in 720p
++     * frame packing -- 1280x1470 display buffers no backend shows: a broken picture
++     * and freezes. A 2D TV answers 0 here. PS3_VIDEO_3D=1 reports them anyway. */
++    static int allow_3d = -1;
++    if (allow_3d < 0) { const char* e = getenv("PS3_VIDEO_3D"); allow_3d = (e && *e == '1') ? 1 : 0; }
++    const int ok = videoOut == CELL_VIDEO_OUT_PRIMARY && (resolutionId < 0x80u || allow_3d);
++    printf("[cellVideoOut] GetResolutionAvailability(out=%u, res=%u) -> %d\n",
++           videoOut, resolutionId, ok);
++    return ok;
++}
 +
 +/* cellVideoOutGetScreenSize(videoOut, float* screenSize): the TV's diagonal in inches,
 + * which stereoscopic titles use to set their 3D separation (PAIN 07.60). The user has
@@ -2306,7 +2344,7 @@ index c67a6ea..46fa4a1 100644
 +    if (!screenSize) return CELL_VIDEO_OUT_ERROR_ILLEGAL_PARAMETER;
 +    if (videoOut != CELL_VIDEO_OUT_PRIMARY) return CELL_VIDEO_OUT_ERROR_UNSUPPORTED_VIDEO_OUT;
 +    return CELL_VIDEO_OUT_ERROR_VALUE_IS_NOT_SET;
-+}
+ }
 diff --git a/libs/video/cellVideoOut.h b/libs/video/cellVideoOut.h
 index 5aa7e27..4d5d788 100644
 --- a/libs/video/cellVideoOut.h

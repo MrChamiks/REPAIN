@@ -2209,3 +2209,31 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Open: the deadlock needs a run with the main thread's event queue traced (PS3_FTRACE / SPU_EVT_STATS without the
   heavy store watch) to see which completion event never arrives; candidates: SPURS taskset signalling, lv2 event
   queue wakeups, SPU interrupt mailbox (SPU_WrOutIntrMbox) under preemption.
+
+## Fortress through the real menus (2 Dec): freeze, broken picture, no damage, process left running
+- Freeze on "PICK YOUR DEFENSES" (picture stops, audio goes on): "FIFO resync (jump-park)" at the moment the
+  popup opens, then the watchdog's "nothing presented". PAIN appends its main-memory command blocks over the
+  self-JUMP park in place, with `put` left in the ring; a frame that takes more than GCM_PARK_GRACE_MS (50 ms)
+  to build lost the rest of its commands -- its fence with them (the FIFODUMP already showed the park patched,
+  `00041680`) -- and the game waited on that label for ever. New knob GCM_PARK_RESYNC (cellGcmSys.c, default
+  on for other titles), PAIN sets it to 0 in main.cpp: the walker waits on a park, as the RSX does. Same
+  signature as the "jump-park" loading-screen stalls of 23 Oct.
+- Broken picture in Fortress (the 3D level never drawn, the HUD smeared over the defence popup) and freezes at
+  the end of a turn: cellVideoOutGetResolutionAvailability answered 1 for res 129 (720p 3D frame packing), so
+  PAIN took the TV for a 3D one and ran its "3D" modes (Fortress, Darts: the "3D" badge on the challenge card)
+  in frame packing -- Configure resId=129, 1280x1470 display buffers, the second eye at y=750. The 3D modes
+  (>= 0x80) are now unavailable unless PS3_VIDEO_3D=1.
+- The fortress number never left 10,000: the five Fortress scripts (and only they) import libc abs()
+  (NID 0x24C9E021), which had no alias -- "[hle] unresolved NID 0x24C9E021" on every hit, an unresolved NID
+  returns 0, and the hit code (Area 51 func_70002518) does fortress[+0xC] -= abs(dmg), total[+0x4350] +=
+  abs(dmg), player score += abs(dmg). abs() is now handled in pain_prx_libc_local.
+- Closing the window (close button, Alt+F4, Escape) only set rsx_ok = 0 in frame_clock: the game ran on without
+  a window until it was killed in Task Manager (several frozen copies piled up during the tests and loaded the
+  CPU). frame_clock now ends the process.
+- Still open: a freeze at the end of a Fortress turn, seen once more after the fixes above (2D, t=217 s, right
+  after "Before Level reset"). The walker is not called any more (GCM_RATE stops) while frame_clock keeps
+  looping in cellGcm_fifo_kick_wait; get stood on a JUMP (0x20314400 at 0x13068) with put wrapped to 0x10068.
+  The main thread spins on ctrl->ref (lifted guest loop: while ((s32)(ref - target) < 0)).
+- Tested on the 07.60 v29d release with byte patches of the same four changes (FixFortressFreeze.ps1, user
+  machine: RTX 3070): Area 51 Fortress plays, the defences are picked, the level renders, hits take points
+  off the fortress, the process ends with its window. This source change was not built here (no toolchain).

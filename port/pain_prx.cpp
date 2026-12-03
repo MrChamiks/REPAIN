@@ -70,6 +70,14 @@ static const struct { uint32_t nid, alias; } k_import_alias[] = {
 static int pain_prx_libc_local(uint32_t nid, ppu_context* ctx)
 {
     switch (nid) {
+    case 0x24C9E021u:   /* abs -- imported by the five Fortress scripts only. Unresolved, it
+                         * returned 0 and every hit did fortress -= abs(damage) = 0: the
+                         * fortress number never left 10,000. */
+    {
+        const int32_t v = (int32_t)ctx->gpr[3];
+        ctx->gpr[3] = (uint64_t)(int64_t)(v < 0 ? (int32_t)(0u - (uint32_t)v) : v);
+        return 1;
+    }
     case 0xE3CC73F3u:   /* puts */
         fprintf(stderr, "[level] %s\n", (const char*)(vm_base + (uint32_t)ctx->gpr[3]));
         ctx->gpr[3] = 0;

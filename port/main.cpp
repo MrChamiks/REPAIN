@@ -518,7 +518,14 @@ static DWORD WINAPI frame_clock(LPVOID)
               if (fi) cellGcmTickFlipIfReached(); }
 
             if (rsx_backend_pump() != 0) {
-                rsx_ok = 0;              /* window closed */
+                /* Window closed (close button, Alt+F4 or Escape). Stopping only the
+                 * renderer left the game running without a window -- audio on, saves
+                 * open, PainRecomp.exe still in Task Manager -- until it was killed by
+                 * hand. End the process here, as closing the window says to. */
+                fprintf(stderr, "[rsx] window closed: exiting%c", 10);
+                fflush(stderr); fflush(stdout);
+                TerminateProcess(GetCurrentProcess(), 0);
+                rsx_ok = 0;
                 continue;
             }
             /* Present on a guest flip. A present on a fixed clock can catch the
@@ -645,6 +652,12 @@ int main(int argc, char** argv)
     /* ...and the walker publishes the newest RSX reference it passed, not one per
      * pass: PAIN waits on ref with a >= compare (render loop 0x191AFC). */
     if (!getenv("GCM_REF_LATEST")) _putenv("GCM_REF_LATEST=1");
+    /* ...and the walker never gives up on a self-JUMP park (cellGcmSys.c, GCM_PARK_RESYNC):
+     * PAIN appends its command blocks over the park in place, and a frame that took
+     * longer than the 50 ms grace to build lost the rest of its commands, its fence
+     * with them -- the game then waited on that label for ever (Fortress, "PICK YOUR
+     * DEFENSES"; also seen in the loading-screen stalls). The real RSX waits too. */
+    if (!getenv("GCM_PARK_RESYNC")) _putenv("GCM_PARK_RESYNC=0");
     /* ...and the D3D12 replay runs on its own thread (rsx_d3d12_backend.c): with the
      * RSX on the critical path of the heavy views it overlaps the next drain
      * (+~12% there); RSX_ASYNC_REPLAY=0 keeps it on the walker. */
