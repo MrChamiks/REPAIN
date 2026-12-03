@@ -53,7 +53,8 @@ your folder): your game files, saves and settings are kept.
 - Every main-menu mode unlocked from the start (`PAIN_NO_UNLOCK=1` keeps the game's own rule).
 - The game's own progression and saves, as on the console (autosave when a level ends), and replays.
 - The 29 trophies, with a PS3-style notification and the **F2** list, in the game's language.
-- Local multiplayer, 2 to 4 players.
+- Local multiplayer, 2 to 4 players, also over the network: **MULTIPLAYER** in the launcher (the friends see
+  and hear the host's game and play as controllers 2 to 4; `launcher\README.md`, *Multiplayer*).
 - **30 FPS mode: solid.** **60 FPS mode** (frame interpolation): not perfect yet, but very playable.
 - Texture replacements: `work\mods\textures.txt` (`<hash> <png>`; `PAIN_TEX_LIST=1` logs the hashes).
 

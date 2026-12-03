@@ -17,10 +17,19 @@ set(CMAKE_RC_FLAGS "")
 add_executable(REPAIN WIN32
     src/main.cpp
     src/http.cpp
+    src/netplay.cpp
     res/launcher.rc)
 target_compile_definitions(REPAIN PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(REPAIN PRIVATE /W3 /EHsc)
-target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 user32 gdi32 comdlg32)
+target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 oleaut32 user32 gdi32 comdlg32 comctl32
+    ws2_32 windowscodecs winmm uuid)
 # the .rc embeds these: rebuild the resources when they change
 set_source_files_properties(res/launcher.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/background.png;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.manifest")
+
+# xinput1_4.dll, the netplay controller proxy: goes to port\build760 next to PainRecomp.exe (work\make_release.py
+# packs it there). It forwards to System32\xinput1_4.dll and adds the remote players' controllers while the
+# launcher hosts a MULTIPLAYER game (src/netshared.h).
+add_library(xinput_proxy SHARED xinput_proxy/xinput_proxy.cpp xinput_proxy/xinput1_4.def)
+set_target_properties(xinput_proxy PROPERTIES OUTPUT_NAME xinput1_4 PREFIX "")
+target_compile_options(xinput_proxy PRIVATE /W3)

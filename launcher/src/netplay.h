@@ -1,0 +1,56 @@
+// netplay.h -- MULTIPLAYER in the launcher: play PAIN's local multiplayer over the network.
+//
+// HOST  The game runs on the host PC only. The launcher listens on a TCP port, sends each joined player the game
+//       window's picture (JPEG) and the game's sound (PCM), and puts their controllers into the game through the
+//       xinput1_4.dll proxy next to PainRecomp.exe (see netshared.h): player 1 is the host, the friends are
+//       controllers 2 to 4.
+// JOIN  A window that shows the host's picture, plays the sound and sends this PC's controller (or keyboard).
+//       It needs no game files.
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+
+namespace netplay {
+
+enum : UINT {
+    WM_NET_CHANGED = WM_APP + 40,      // a player joined or left, or the host status changed: repaint
+    WM_NET_JOIN_CLOSED = WM_APP + 41,  // the join window closed
+};
+
+enum Quality { QUALITY_LOW = 0, QUALITY_NORMAL = 1, QUALITY_HIGH = 2 };
+
+struct Settings {
+    uint16_t port = 47400;
+    int quality = QUALITY_NORMAL;
+    bool sound = true;
+    std::wstring joinAddress;  // the last host joined
+    uint16_t joinPort = 47400;
+};
+
+void LoadSettings(const std::wstring& stateFile, Settings& s);
+void SaveSettings(const std::wstring& stateFile, const Settings& s);
+
+// The MULTIPLAYER dialog. Returns 1 = host, 2 = join, 0 = cancelled; `s` holds what the player entered.
+// `hostBlocked`: why hosting is not possible here (empty = possible), shown in the dialog.
+int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked);
+
+// Host. `proxyDll`: port\build760\xinput1_4.dll -- without it the friends' controllers do not reach the game.
+bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std::wstring& err);
+void StopHost();
+bool Hosting();
+std::wstring HostStatus();  // one line for the launcher's status
+
+// Join. Opens the join window on its own thread; WM_NET_JOIN_CLOSED when it closes.
+bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, std::wstring& err);
+bool Joined();
+void CloseJoin();
+
+using LogFn = void (*)(const wchar_t* line);
+void SetLog(LogFn fn);
+
+}  // namespace netplay

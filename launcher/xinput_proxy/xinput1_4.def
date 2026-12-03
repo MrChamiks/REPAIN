@@ -1,0 +1,14 @@
+; The exports of the real xinput1_4.dll, with its ordinals: PainRecomp.exe imports 2 and 3 by ordinal.
+LIBRARY xinput1_4
+EXPORTS
+    XInputGetState              @2
+    XInputSetState              @3
+    XInputGetCapabilities       @4
+    XInputEnable                @5
+    XInputGetBatteryInformation @7
+    XInputGetKeystroke          @8
+    XInputGetAudioDeviceIds     @10
+    XInputGetStateEx            @100 NONAME
+    XInputWaitForGuideButton    @101 NONAME
+    XInputCancelGuideButtonWait @102 NONAME
+    XInputPowerOffController    @103 NONAME

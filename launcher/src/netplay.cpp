@@ -1,0 +1,1659 @@
+// netplay.cpp -- MULTIPLAYER: host and join (see netplay.h).
+//
+// Protocol (TCP, little-endian, Nagle off), version 2:
+//   client -> host   "RPNJ" u32 version
+//   host -> client   "RPNH" u32 version u32 slot+1 (0 = refused) u32 reason (0 ok, 1 full, 2 other version)
+//   then messages:   u8 type, u32 length, payload
+//     host -> client   FRAME  u32 number, JPEG bytes          (only the newest: a slow link gets fewer frames)
+//                      AUDIO  u32 rate, u16 channels, u16 0, s16 PCM
+//                      RUMBLE u16 left, u16 right             (what the game asked for this player's controller)
+//                      INFO   i32 controller number (2..4, 0 = not yet), i32 players
+//                      BYE    UTF-8 reason
+//                      PONG   u64 (the client's PING, echoed)
+//     client -> host   PAD    XINPUT_GAMEPAD (12 bytes), on change and at least every 100 ms
+//                      PING   u64 client time, every second
+// A host that hears nothing from a player for 6 s drops them; so does a player that gets nothing for 6 s.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <audioclient.h>
+#include <commctrl.h>
+#include <mmdeviceapi.h>
+#include <mmsystem.h>
+#include <wincodec.h>
+#include <xinput.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "netplay.h"
+#include "netshared.h"
+
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
+namespace netplay {
+
+// ---------------------------------------------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------------------------------------------
+static const uint32_t kVersion = 2;
+enum : uint8_t {
+    MSG_FRAME = 1, MSG_AUDIO = 2, MSG_RUMBLE = 3, MSG_INFO = 4, MSG_BYE = 5, MSG_PONG = 6,
+    MSG_PAD = 0x10, MSG_PING = 0x11,
+};
+static const uint32_t kMaxMsg = 8u << 20;
+static const int kSocketTimeoutMs = 6000;
+static const int kAudioRate = 48000, kAudioChannels = 2;
+
+static LogFn gLog = nullptr;
+void SetLog(LogFn fn) { gLog = fn; }
+static void Log(const wchar_t* fmt, ...) {
+    if (!gLog) return;
+    wchar_t buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnwprintf(buf, 1023, fmt, ap);
+    va_end(ap);
+    buf[1023] = 0;
+    gLog(buf);
+}
+
+static std::wstring W(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+    return w;
+}
+static std::string U8(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+static double NowS() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+static bool WsaInit() {
+    static std::once_flag once;
+    static bool ok = false;
+    std::call_once(once, [] { WSADATA w; ok = WSAStartup(MAKEWORD(2, 2), &w) == 0; });
+    return ok;
+}
+
+static bool SendAll(SOCKET s, const void* p, size_t n) {
+    const char* c = (const char*)p;
+    while (n) {
+        int k = send(s, c, (int)std::min<size_t>(n, 1 << 20), 0);
+        if (k <= 0) return false;
+        c += k;
+        n -= (size_t)k;
+    }
+    return true;
+}
+static bool RecvAll(SOCKET s, void* p, size_t n) {
+    char* c = (char*)p;
+    while (n) {
+        int k = recv(s, c, (int)std::min<size_t>(n, 1 << 20), 0);
+        if (k <= 0) return false;
+        c += k;
+        n -= (size_t)k;
+    }
+    return true;
+}
+static std::vector<uint8_t> MakeMsg(uint8_t type, const void* a, uint32_t na, const void* b = nullptr, uint32_t nb = 0) {
+    std::vector<uint8_t> m(5 + (size_t)na + nb);
+    m[0] = type;
+    uint32_t len = na + nb;
+    memcpy(&m[1], &len, 4);
+    if (na) memcpy(&m[5], a, na);
+    if (nb) memcpy(&m[5 + na], b, nb);
+    return m;
+}
+static bool SendMsg(SOCKET s, uint8_t type, const void* a, uint32_t na) {
+    std::vector<uint8_t> m = MakeMsg(type, a, na);
+    return SendAll(s, m.data(), m.size());
+}
+static bool RecvMsg(SOCKET s, uint8_t* type, std::vector<uint8_t>& body) {
+    uint8_t h[5];
+    if (!RecvAll(s, h, 5)) return false;
+    uint32_t len;
+    memcpy(&len, h + 1, 4);
+    if (len > kMaxMsg) return false;
+    *type = h[0];
+    body.resize(len);
+    return !len || RecvAll(s, body.data(), len);
+}
+static void TuneSocket(SOCKET s) {
+    BOOL one = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one);
+    DWORD to = kSocketTimeoutMs;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&to, sizeof to);
+    int buf = 512 * 1024;
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char*)&buf, sizeof buf);
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char*)&buf, sizeof buf);
+}
+
+// This PC's IPv4 addresses on the local network (no loopback, no link-local).
+static std::wstring LocalAddresses() {
+    if (!WsaInit()) return std::wstring();
+    char name[256] = {0};
+    if (gethostname(name, sizeof name) != 0) return std::wstring();
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(name, nullptr, &hints, &res) != 0) return std::wstring();
+    std::wstring out;
+    for (addrinfo* a = res; a; a = a->ai_next) {
+        const uint8_t* b = (const uint8_t*)&((sockaddr_in*)a->ai_addr)->sin_addr;
+        if (b[0] == 127 || (b[0] == 169 && b[1] == 254)) continue;
+        char ip[64];
+        inet_ntop(AF_INET, &((sockaddr_in*)a->ai_addr)->sin_addr, ip, sizeof ip);
+        std::wstring w = W(ip);
+        if (out.find(w) != std::wstring::npos) continue;
+        if (!out.empty()) out += L", ";
+        out += w;
+    }
+    freeaddrinfo(res);
+    return out;
+}
+
+// XInput from System32: never the proxy in port\build760, whatever the DLL search order.
+struct XInputDll {
+    typedef DWORD(WINAPI* GetStateFn)(DWORD, XINPUT_STATE*);
+    typedef DWORD(WINAPI* SetStateFn)(DWORD, XINPUT_VIBRATION*);
+    GetStateFn getState = nullptr;
+    SetStateFn setState = nullptr;
+    XInputDll() {
+        wchar_t sys[MAX_PATH];
+        UINT n = GetSystemDirectoryW(sys, MAX_PATH - 24);
+        if (!n || n >= MAX_PATH - 24) return;
+        for (const wchar_t* name : {L"\\xinput1_4.dll", L"\\xinput9_1_0.dll"}) {
+            std::wstring p = std::wstring(sys) + name;
+            if (HMODULE m = LoadLibraryW(p.c_str())) {
+                getState = (GetStateFn)(void*)GetProcAddress(m, "XInputGetState");
+                setState = (SetStateFn)(void*)GetProcAddress(m, "XInputSetState");
+                if (getState) return;
+            }
+        }
+    }
+};
+static XInputDll& XI() {
+    static XInputDll x;
+    return x;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// JPEG through WIC
+// ---------------------------------------------------------------------------------------------------------------
+template <class T> static void Rel(T*& p) {
+    if (p) { p->Release(); p = nullptr; }
+}
+
+static IWICImagingFactory* NewWic() {
+    IWICImagingFactory* f = nullptr;
+    CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, (void**)&f);
+    return f;
+}
+
+// BGRX top-down -> JPEG of ow x oh.
+static bool JpegEncode(IWICImagingFactory* f, const uint8_t* px, int w, int h, int stride, int ow, int oh, float q,
+                       std::vector<uint8_t>& out) {
+    IWICBitmap* bmp = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    IStream* st = nullptr;
+    IWICBitmapEncoder* enc = nullptr;
+    IWICBitmapFrameEncode* fr = nullptr;
+    IPropertyBag2* props = nullptr;
+    bool ok = false;
+    do {
+        if (FAILED(f->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGR, stride, (UINT)(stride * h), (BYTE*)px, &bmp)))
+            break;
+        IWICBitmapSource* src = bmp;
+        if (ow != w || oh != h) {
+            if (FAILED(f->CreateBitmapScaler(&sc))) break;
+            if (FAILED(sc->Initialize(bmp, ow, oh, WICBitmapInterpolationModeLinear))) break;
+            src = sc;
+        }
+        if (FAILED(f->CreateFormatConverter(&cv))) break;
+        if (FAILED(cv->Initialize(src, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                  WICBitmapPaletteTypeCustom)))
+            break;
+        if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &st))) break;
+        if (FAILED(f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc))) break;
+        if (FAILED(enc->Initialize(st, WICBitmapEncoderNoCache))) break;
+        if (FAILED(enc->CreateNewFrame(&fr, &props))) break;
+        {
+            PROPBAG2 opt = {};
+            opt.pstrName = (LPOLESTR)L"ImageQuality";
+            VARIANT v;
+            VariantInit(&v);
+            v.vt = VT_R4;
+            v.fltVal = q;
+            props->Write(1, &opt, &v);
+        }
+        if (FAILED(fr->Initialize(props))) break;
+        if (FAILED(fr->SetSize(ow, oh))) break;
+        WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
+        if (FAILED(fr->SetPixelFormat(&pf))) break;
+        if (FAILED(fr->WriteSource(cv, nullptr))) break;
+        if (FAILED(fr->Commit()) || FAILED(enc->Commit())) break;
+        STATSTG ss = {};
+        if (FAILED(st->Stat(&ss, STATFLAG_NONAME))) break;
+        HGLOBAL hg = nullptr;
+        if (FAILED(GetHGlobalFromStream(st, &hg))) break;
+        const void* p = GlobalLock(hg);
+        if (!p) break;
+        out.assign((const uint8_t*)p, (const uint8_t*)p + (size_t)ss.cbSize.QuadPart);
+        GlobalUnlock(hg);
+        ok = true;
+    } while (0);
+    Rel(props); Rel(fr); Rel(enc); Rel(st); Rel(cv); Rel(sc); Rel(bmp);
+    return ok;
+}
+
+static bool JpegDecode(IWICImagingFactory* f, const uint8_t* data, size_t n, std::vector<uint8_t>& bgra, int* w, int* h) {
+    IWICStream* st = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    bool ok = false;
+    do {
+        if (FAILED(f->CreateStream(&st))) break;
+        if (FAILED(st->InitializeFromMemory((BYTE*)data, (DWORD)n))) break;
+        if (FAILED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec))) break;
+        if (FAILED(dec->GetFrame(0, &fr))) break;
+        UINT fw = 0, fh = 0;
+        if (FAILED(fr->GetSize(&fw, &fh)) || !fw || !fh || fw > 4096 || fh > 4096) break;
+        if (FAILED(f->CreateFormatConverter(&cv))) break;
+        if (FAILED(cv->Initialize(fr, GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                  WICBitmapPaletteTypeCustom)))
+            break;
+        bgra.resize((size_t)fw * fh * 4);
+        if (FAILED(cv->CopyPixels(nullptr, fw * 4, (UINT)bgra.size(), bgra.data()))) break;
+        *w = (int)fw;
+        *h = (int)fh;
+        ok = true;
+    } while (0);
+    Rel(cv); Rel(fr); Rel(dec); Rel(st);
+    return ok;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------------------------------
+void LoadSettings(const std::wstring& f, Settings& s) {
+    const wchar_t* sec = L"netplay";
+    UINT p = GetPrivateProfileIntW(sec, L"port", 47400, f.c_str());
+    s.port = (uint16_t)(p >= 1024 && p <= 65535 ? p : 47400);
+    s.quality = std::min(2, std::max(0, (int)GetPrivateProfileIntW(sec, L"quality", QUALITY_NORMAL, f.c_str())));
+    s.sound = GetPrivateProfileIntW(sec, L"sound", 1, f.c_str()) != 0;
+    wchar_t buf[256] = {};
+    GetPrivateProfileStringW(sec, L"join_address", L"", buf, 256, f.c_str());
+    s.joinAddress = buf;
+    p = GetPrivateProfileIntW(sec, L"join_port", 47400, f.c_str());
+    s.joinPort = (uint16_t)(p >= 1 && p <= 65535 ? p : 47400);
+}
+void SaveSettings(const std::wstring& f, const Settings& s) {
+    const wchar_t* sec = L"netplay";
+    WritePrivateProfileStringW(sec, L"port", std::to_wstring(s.port).c_str(), f.c_str());
+    WritePrivateProfileStringW(sec, L"quality", std::to_wstring(s.quality).c_str(), f.c_str());
+    WritePrivateProfileStringW(sec, L"sound", s.sound ? L"1" : L"0", f.c_str());
+    WritePrivateProfileStringW(sec, L"join_address", s.joinAddress.c_str(), f.c_str());
+    WritePrivateProfileStringW(sec, L"join_port", std::to_wstring(s.joinPort).c_str(), f.c_str());
+}
+
+// Picture height and JPEG quality per setting. At 30 FPS: about 4, 6 and 10 Mbit/s for each player.
+static void QualityParams(int q, int* height, float* jpegQ) {
+    switch (q) {
+    case QUALITY_LOW: *height = 480; *jpegQ = 0.50f; break;
+    case QUALITY_HIGH: *height = 720; *jpegQ = 0.70f; break;
+    default: *height = 540; *jpegQ = 0.60f; break;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Host
+// ---------------------------------------------------------------------------------------------------------------
+typedef std::shared_ptr<const std::vector<uint8_t>> MsgPtr;
+
+struct Peer {
+    SOCKET s = INVALID_SOCKET;
+    int slot = -1;
+    std::string addr;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<std::vector<uint8_t>> ctrl;   // small control messages, always sent
+    std::deque<MsgPtr> audio;                // sound, dropped from the front past ~250 ms
+    MsgPtr frame;                            // the newest picture
+    uint32_t frameNum = 0, sentNum = 0;
+    std::atomic<bool> dead{false};
+    long lastIndex = -2, lastRumbleSeq = 0;
+    std::thread reader, writer;
+};
+
+struct HostState {
+    std::mutex mu;  // peers, status fields
+    std::vector<std::shared_ptr<Peer>> peers;
+    SOCKET listener = INVALID_SOCKET;
+    std::atomic<bool> stop{false};
+    HWND notify = nullptr;
+    Settings set;
+    bool proxyOk = false;
+    HANDLE map = nullptr;
+    RepainNetShared* sh = nullptr;
+    std::thread acceptT, captureT, serviceT, audioT;
+    std::atomic<DWORD> gamePid{0};
+    std::atomic<bool> haveWindow{false};
+    std::atomic<int> audioState{0};  // 0 waiting, 1 running, 2 not possible, 3 off
+    std::wstring audioError, addresses;
+    std::atomic<double> mbps{0};
+    std::atomic<int> handshakes{0};  // Handshake threads still running
+    std::atomic<bool> captureDone{false}, audioDone{false};
+};
+
+// Joins a thread that sets `done` at its end; after `ms` it is detached instead (a hung game window can block
+// PrintWindow). Returns false when detached.
+static bool JoinFor(std::thread& t, const std::atomic<bool>& done, int ms) {
+    if (!t.joinable()) return true;
+    for (int i = 0; i < ms / 10 && !done; ++i) Sleep(10);
+    if (done) { t.join(); return true; }
+    t.detach();
+    return false;
+}
+static HostState* gHost = nullptr;
+static std::mutex gHostMx;  // StartHost / StopHost / HostStatus
+
+static void Notify(HostState* h) {
+    if (h && h->notify) PostMessageW(h->notify, WM_NET_CHANGED, 0, 0);
+}
+
+static void PushCtrl(Peer& p, std::vector<uint8_t> m) {
+    { std::lock_guard<std::mutex> lk(p.mu); p.ctrl.push_back(std::move(m)); }
+    p.cv.notify_one();
+}
+
+static void SlotWritePad(RepainNetSlot& sl, const RepainNetPad& pad) {
+    InterlockedIncrement(&sl.seq);  // odd: being written
+    MemoryBarrier();
+    sl.pad = pad;
+    MemoryBarrier();
+    InterlockedIncrement(&sl.seq);  // even again
+}
+
+static void PeerReader(std::shared_ptr<Peer> p) {
+    HostState* h = gHost;
+    std::vector<uint8_t> body;
+    uint8_t type;
+    while (!p->dead && !h->stop && RecvMsg(p->s, &type, body)) {
+        if (type == MSG_PAD && body.size() == sizeof(RepainNetPad)) {
+            RepainNetPad pad;
+            memcpy(&pad, body.data(), sizeof pad);
+            SlotWritePad(h->sh->slot[p->slot], pad);
+        } else if (type == MSG_PING && body.size() == 8) {
+            PushCtrl(*p, MakeMsg(MSG_PONG, body.data(), 8));
+        }
+    }
+    p->dead = true;
+    p->cv.notify_all();
+}
+
+static void PeerWriter(std::shared_ptr<Peer> p) {
+    HostState* h = gHost;
+    for (;;) {
+        std::vector<std::vector<uint8_t>> ctrl;
+        std::vector<MsgPtr> audio;
+        MsgPtr frame;
+        uint32_t num = 0;
+        {
+            std::unique_lock<std::mutex> lk(p->mu);
+            p->cv.wait_for(lk, std::chrono::milliseconds(250), [&] {
+                return p->dead || !p->ctrl.empty() || !p->audio.empty() || p->frameNum != p->sentNum;
+            });
+            if (p->dead) break;
+            while (!p->ctrl.empty()) { ctrl.push_back(std::move(p->ctrl.front())); p->ctrl.pop_front(); }
+            while (!p->audio.empty()) { audio.push_back(p->audio.front()); p->audio.pop_front(); }
+            if (p->frameNum != p->sentNum) { frame = p->frame; num = p->frameNum; }
+        }
+        bool ok = true;
+        for (auto& m : ctrl) ok = ok && SendAll(p->s, m.data(), m.size());
+        for (auto& m : audio) ok = ok && SendAll(p->s, m->data(), m->size());
+        if (ok && frame) { ok = SendAll(p->s, frame->data(), frame->size()); p->sentNum = num; }
+        if (!ok) break;
+        if (h->stop) {
+            std::lock_guard<std::mutex> lk(p->mu);
+            if (p->ctrl.empty()) break;  // the BYE went out
+        }
+    }
+    p->dead = true;
+    p->cv.notify_all();
+}
+
+static void Handshake(HostState* h, SOCKET s, std::string addr) {
+    struct Done { HostState* h; ~Done() { h->handshakes--; } } done{h};
+    TuneSocket(s);
+    char hello[8];
+    if (!RecvAll(s, hello, 8) || memcmp(hello, "RPNJ", 4) != 0) {
+        Log(L"netplay: %s is not a REPAIN player, closed", W(addr).c_str());
+        closesocket(s);
+        return;
+    }
+    uint32_t ver;
+    memcpy(&ver, hello + 4, 4);
+    std::shared_ptr<Peer> p;
+    uint32_t reason = 0;
+    {
+        std::lock_guard<std::mutex> lk(h->mu);
+        if (h->stop) reason = 3;
+        else if (ver != kVersion) reason = 2;
+        else {
+            bool used[REPAIN_NET_SLOTS] = {};
+            for (auto& q : h->peers) if (q->slot >= 0) used[q->slot] = true;
+            int slot = -1;
+            for (int k = 0; k < REPAIN_NET_SLOTS; ++k) if (!used[k]) { slot = k; break; }
+            if (slot < 0) reason = 1;
+            else {
+                p = std::make_shared<Peer>();
+                p->s = s;
+                p->slot = slot;
+                p->addr = addr;
+                RepainNetSlot& sl = h->sh->slot[slot];
+                SlotWritePad(sl, RepainNetPad{});
+                sl.xinputIndex = -1;
+                sl.rumbleSeq = 0;
+                p->lastRumbleSeq = 0;
+                InterlockedExchange(&sl.active, 1);
+                h->peers.push_back(p);
+            }
+        }
+    }
+    char reply[16];
+    memcpy(reply, "RPNH", 4);
+    memcpy(reply + 4, &kVersion, 4);
+    uint32_t sl1 = p ? (uint32_t)(p->slot + 1) : 0;
+    memcpy(reply + 8, &sl1, 4);
+    memcpy(reply + 12, &reason, 4);
+    if (!SendAll(s, reply, 16) || !p) {
+        Log(L"netplay: %s refused (%s)", W(addr).c_str(),
+            reason == 2 ? L"other netplay version" : reason == 1 ? L"game full" : L"send failed");
+        if (p) p->dead = true;  // the service thread removes it
+        else closesocket(s);
+        return;
+    }
+    Log(L"netplay: %s joined (slot %d)", W(addr).c_str(), p->slot + 1);
+    p->reader = std::thread(PeerReader, p);
+    p->writer = std::thread(PeerWriter, p);
+    Notify(h);
+}
+
+static void AcceptLoop() {
+    HostState* h = gHost;
+    while (!h->stop) {
+        sockaddr_in a = {};
+        int al = sizeof a;
+        SOCKET s = accept(h->listener, (sockaddr*)&a, &al);
+        if (s == INVALID_SOCKET) {
+            if (h->stop) break;
+            Sleep(50);
+            continue;
+        }
+        char ip[64];
+        inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
+        h->handshakes++;
+        std::thread(Handshake, h, s, std::string(ip)).detach();
+    }
+}
+
+// The game window: a visible top-level window of a process named PainRecomp.exe (the biggest one).
+static HWND FindGameWindow(DWORD* pid) {
+    struct Ctx { HWND best; int area; DWORD pid; } c = {nullptr, 0, 0};
+    EnumWindows(
+        [](HWND w, LPARAM lp) -> BOOL {
+            Ctx* c = (Ctx*)lp;
+            if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+            DWORD pid = 0;
+            GetWindowThreadProcessId(w, &pid);
+            HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!ph) return TRUE;
+            wchar_t path[MAX_PATH * 2];
+            DWORD n = ARRAYSIZE(path);
+            bool match = false;
+            if (QueryFullProcessImageNameW(ph, 0, path, &n)) {
+                const wchar_t* b = wcsrchr(path, L'\\');
+                match = _wcsicmp(b ? b + 1 : path, L"PainRecomp.exe") == 0;
+            }
+            CloseHandle(ph);
+            RECT r;
+            if (match && GetClientRect(w, &r) && r.right * r.bottom > c->area) {
+                c->best = w;
+                c->area = r.right * r.bottom;
+                c->pid = pid;
+            }
+            return TRUE;
+        },
+        (LPARAM)&c);
+    if (pid) *pid = c.pid;
+    return c.best;
+}
+
+static size_t PeerCount(HostState* h) {
+    std::lock_guard<std::mutex> lk(h->mu);
+    return h->peers.size();
+}
+
+static void CaptureLoop() {
+    HostState* h = gHost;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* wic = NewWic();
+    int targetH;
+    float q;
+    QualityParams(h->set.quality, &targetH, &q);
+    const double fps = 30.0;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP dib = nullptr;
+    HGDIOBJ oldBmp = nullptr;
+    void* bits = nullptr;
+    int dw = 0, dh = 0;
+    HWND game = nullptr;
+    double nextFind = 0, next = NowS(), statT = NowS(), bytes = 0;
+    uint32_t number = 0;
+    std::vector<uint8_t> jpeg;
+    while (!h->stop) {
+        double t = NowS();
+        if (t >= nextFind || (game && !IsWindow(game))) {
+            DWORD pid = 0;
+            HWND w = FindGameWindow(&pid);
+            if (w != game) Log(L"netplay: game window %s", w ? L"found" : L"not found");
+            game = w;
+            h->gamePid = pid;
+            if (h->haveWindow != (game != nullptr)) { h->haveWindow = game != nullptr; Notify(h); }
+            nextFind = t + (game ? 2.0 : 0.5);
+        }
+        if (!game || !wic || PeerCount(h) == 0) { Sleep(50); next = NowS(); continue; }
+        if (t < next) { Sleep((DWORD)std::max(1.0, (next - t) * 1000.0)); continue; }
+        next = std::max(next + 1.0 / fps, t - 0.1);
+
+        RECT r;
+        if (IsIconic(game) || !GetClientRect(game, &r) || r.right < 16 || r.bottom < 16) { Sleep(50); continue; }
+        if (!dib || r.right != dw || r.bottom != dh) {
+            if (dib) { SelectObject(mem, oldBmp); DeleteObject(dib); }
+            BITMAPINFO bi = {};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = r.right;
+            bi.bmiHeader.biHeight = -r.bottom;  // top-down
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (!dib) { dw = dh = 0; Sleep(200); continue; }
+            oldBmp = SelectObject(mem, dib);
+            dw = r.right;
+            dh = r.bottom;
+        }
+        if (!PrintWindow(game, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) continue;
+        GdiFlush();
+        int oh = std::min(targetH, dh) & ~1;
+        int ow = (int)((long long)dw * oh / dh) & ~1;
+        if (ow < 16 || oh < 16) continue;
+        uint32_t n = number + 1;
+        if (!JpegEncode(wic, (const uint8_t*)bits, dw, dh, dw * 4, ow, oh, q, jpeg)) continue;
+        number = n;
+        MsgPtr m = std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &number, 4, jpeg.data(), (uint32_t)jpeg.size()));
+        bytes += (double)m->size();
+        {
+            std::lock_guard<std::mutex> lk(h->mu);
+            for (auto& p : h->peers) {
+                { std::lock_guard<std::mutex> pl(p->mu); p->frame = m; p->frameNum = number; }
+                p->cv.notify_one();
+            }
+        }
+        if (t - statT >= 5.0) {
+            h->mbps = bytes * 8.0 / (t - statT) / 1e6;
+            statT = t;
+            bytes = 0;
+            Notify(h);
+        }
+    }
+    if (dib) { SelectObject(mem, oldBmp); DeleteObject(dib); }
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    Rel(wic);
+    CoUninitialize();
+    h->captureDone = true;
+}
+
+// ---- game sound: WASAPI process loopback (Windows 10 2004 and later) ----
+// The structures of audioclientactivationparams.h, under our own names (older SDKs do not have the header).
+struct LoopbackParams { DWORD TargetProcessId; int ProcessLoopbackMode; };  // 0 = include the process tree
+struct ActivationParams { int ActivationType; LoopbackParams loopback; };    // 1 = process loopback
+
+class ActivateHandler final : public IActivateAudioInterfaceCompletionHandler {
+public:
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~ActivateHandler() { CloseHandle(done); }
+    STDMETHODIMP QueryInterface(REFIID iid, void** out) override {
+        static const GUID kAgile = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IActivateAudioInterfaceCompletionHandler) || iid == kAgile) {
+            *out = this;
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override {
+        LONG r = InterlockedDecrement(&refs);
+        if (!r) delete this;
+        return (ULONG)r;
+    }
+    STDMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation*) override {
+        SetEvent(done);
+        return S_OK;
+    }
+private:
+    LONG refs = 1;
+};
+
+typedef HRESULT(WINAPI* ActivateAsyncFn)(LPCWSTR, REFIID, PROPVARIANT*, IActivateAudioInterfaceCompletionHandler*,
+                                          IActivateAudioInterfaceAsyncOperation**);
+
+static IAudioClient* ActivateProcessLoopback(DWORD pid, std::wstring& err) {
+    static ActivateAsyncFn fn = nullptr;
+    if (!fn) {
+        HMODULE m = LoadLibraryW(L"mmdevapi.dll");
+        fn = m ? (ActivateAsyncFn)(void*)GetProcAddress(m, "ActivateAudioInterfaceAsync") : nullptr;
+        if (!fn) { err = L"no ActivateAudioInterfaceAsync"; return nullptr; }
+    }
+    ActivationParams ap = {};
+    ap.ActivationType = 1;
+    ap.loopback.TargetProcessId = pid;
+    ap.loopback.ProcessLoopbackMode = 0;
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof ap;
+    pv.blob.pBlobData = (BYTE*)&ap;
+    ActivateHandler* hnd = new ActivateHandler();
+    IActivateAudioInterfaceAsyncOperation* op = nullptr;
+    IAudioClient* client = nullptr;
+    HRESULT hr = fn(L"VAD\\Process_Loopback", __uuidof(IAudioClient), &pv, hnd, &op);
+    if (SUCCEEDED(hr) && WaitForSingleObject(hnd->done, 5000) == WAIT_OBJECT_0) {
+        HRESULT ahr = E_FAIL;
+        IUnknown* unk = nullptr;
+        hr = op->GetActivateResult(&ahr, &unk);
+        if (SUCCEEDED(hr) && SUCCEEDED(ahr) && unk) unk->QueryInterface(__uuidof(IAudioClient), (void**)&client);
+        else hr = FAILED(hr) ? hr : ahr;
+        Rel(unk);
+    } else if (SUCCEEDED(hr)) hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    Rel(op);
+    hnd->Release();
+    if (!client) {
+        wchar_t b[64];
+        swprintf(b, 64, L"activation failed (0x%08lX)", (unsigned long)hr);
+        err = b;
+    }
+    return client;
+}
+
+static void PushAudio(HostState* h, const std::vector<int16_t>& pcm) {
+    uint8_t head[8];
+    uint32_t rate = kAudioRate;
+    uint16_t ch = kAudioChannels, z = 0;
+    memcpy(head, &rate, 4);
+    memcpy(head + 4, &ch, 2);
+    memcpy(head + 6, &z, 2);
+    MsgPtr m = std::make_shared<const std::vector<uint8_t>>(
+        MakeMsg(MSG_AUDIO, head, 8, pcm.data(), (uint32_t)(pcm.size() * sizeof(int16_t))));
+    std::lock_guard<std::mutex> lk(h->mu);
+    for (auto& p : h->peers) {
+        {
+            std::lock_guard<std::mutex> pl(p->mu);
+            p->audio.push_back(m);
+            while (p->audio.size() > 12) p->audio.pop_front();  // 12 x 20 ms: a slow link drops old sound
+        }
+        p->cv.notify_one();
+    }
+}
+
+static void AudioLoop() {
+    HostState* h = gHost;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::vector<int16_t> chunk;
+    const size_t chunkSamples = kAudioRate / 50 * kAudioChannels;  // 20 ms
+    while (!h->stop) {
+        DWORD pid = h->gamePid;
+        if (!pid || PeerCount(h) == 0) { Sleep(200); continue; }
+        std::wstring err;
+        IAudioClient* ac = ActivateProcessLoopback(pid, err);
+        IAudioCaptureClient* cap = nullptr;
+        HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        bool ok = false;
+        if (ac) {
+            WAVEFORMATEX wf = {};
+            wf.wFormatTag = WAVE_FORMAT_PCM;
+            wf.nChannels = kAudioChannels;
+            wf.nSamplesPerSec = kAudioRate;
+            wf.wBitsPerSample = 16;
+            wf.nBlockAlign = wf.nChannels * wf.wBitsPerSample / 8;
+            wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
+            HRESULT hr = ac->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 2000000, 0, &wf,
+                                        nullptr);
+            if (SUCCEEDED(hr)) hr = ac->SetEventHandle(ev);
+            if (SUCCEEDED(hr)) hr = ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cap);
+            if (SUCCEEDED(hr)) hr = ac->Start();
+            ok = SUCCEEDED(hr);
+            if (!ok) {
+                wchar_t b[64];
+                swprintf(b, 64, L"start failed (0x%08lX)", (unsigned long)hr);
+                err = b;
+            }
+        }
+        if (!ok) {
+            {
+                std::lock_guard<std::mutex> lk(h->mu);
+                h->audioError = err;
+            }
+            h->audioState = 2;
+            Log(L"netplay: no game sound for the players: %s", err.c_str());
+            Notify(h);
+            Rel(cap);
+            Rel(ac);
+            CloseHandle(ev);
+            break;  // not possible on this PC: do not try again every second
+        }
+        if (h->audioState != 1) { h->audioState = 1; Log(L"netplay: game sound captured"); Notify(h); }
+        chunk.clear();
+        while (!h->stop && h->gamePid == pid) {
+            WaitForSingleObject(ev, 100);
+            UINT32 pkt = 0;
+            bool fail = false;
+            while (SUCCEEDED(cap->GetNextPacketSize(&pkt)) && pkt) {
+                BYTE* data = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                if (FAILED(cap->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) { fail = true; break; }
+                size_t n = (size_t)frames * kAudioChannels;
+                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) chunk.insert(chunk.end(), n, 0);
+                else chunk.insert(chunk.end(), (const int16_t*)data, (const int16_t*)data + n);
+                cap->ReleaseBuffer(frames);
+                while (chunk.size() >= chunkSamples) {
+                    std::vector<int16_t> c(chunk.begin(), chunk.begin() + chunkSamples);
+                    chunk.erase(chunk.begin(), chunk.begin() + chunkSamples);
+                    if (PeerCount(h)) PushAudio(h, c);
+                }
+            }
+            if (fail) break;
+        }
+        ac->Stop();
+        Rel(cap);
+        Rel(ac);
+        CloseHandle(ev);
+    }
+    CoUninitialize();
+    h->audioDone = true;
+}
+
+static void ReapPeer(const std::shared_ptr<Peer>& p) {
+    HostState* h = gHost;
+    p->dead = true;
+    p->cv.notify_all();
+    shutdown(p->s, SD_BOTH);
+    closesocket(p->s);
+    if (p->reader.joinable()) p->reader.join();
+    if (p->writer.joinable()) p->writer.join();
+    if (p->slot >= 0) {
+        RepainNetSlot& sl = h->sh->slot[p->slot];
+        InterlockedExchange(&sl.active, 0);
+        SlotWritePad(sl, RepainNetPad{});
+    }
+    Log(L"netplay: %s left", W(p->addr).c_str());
+}
+
+static void ServiceLoop() {
+    HostState* h = gHost;
+    while (!h->stop) {
+        InterlockedExchange(&h->sh->heartbeat, (LONG)GetTickCount());
+        std::vector<std::shared_ptr<Peer>> gone;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lk(h->mu);
+            int players = 1 + (int)h->peers.size();
+            for (auto it = h->peers.begin(); it != h->peers.end();) {
+                std::shared_ptr<Peer> p = *it;
+                if (p->dead) { gone.push_back(p); it = h->peers.erase(it); changed = true; continue; }
+                RepainNetSlot& sl = h->sh->slot[p->slot];
+                long idx = sl.xinputIndex;
+                if (idx != p->lastIndex) {
+                    p->lastIndex = idx;
+                    int32_t info[2] = {idx >= 0 ? (int32_t)idx + 1 : 0, players};
+                    PushCtrl(*p, MakeMsg(MSG_INFO, info, 8));
+                    changed = true;
+                }
+                long rs = sl.rumbleSeq;
+                if (rs != p->lastRumbleSeq) {
+                    p->lastRumbleSeq = rs;
+                    uint32_t v = (uint32_t)sl.rumble;
+                    uint16_t mot[2] = {(uint16_t)(v >> 16), (uint16_t)(v & 0xFFFF)};
+                    PushCtrl(*p, MakeMsg(MSG_RUMBLE, mot, 4));
+                }
+                ++it;
+            }
+            if (changed) {  // tell everyone how many play now
+                int32_t n = 1 + (int)h->peers.size();
+                for (auto& p : h->peers) {
+                    int32_t info[2] = {p->lastIndex >= 0 ? (int32_t)p->lastIndex + 1 : 0, n};
+                    PushCtrl(*p, MakeMsg(MSG_INFO, info, 8));
+                }
+            }
+        }
+        for (auto& p : gone) ReapPeer(p);
+        if (changed) Notify(h);
+        Sleep(15);
+    }
+}
+
+bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std::wstring& err) {
+    std::lock_guard<std::mutex> g(gHostMx);
+    if (gHost) { err = L"Already hosting."; return false; }
+    if (!WsaInit()) { err = L"Windows networking (Winsock) is not available."; return false; }
+    HostState* h = new HostState();
+    h->notify = notify;
+    h->set = s;
+    h->proxyOk = GetFileAttributesW(proxyDll.c_str()) != INVALID_FILE_ATTRIBUTES;
+    h->audioState = s.sound ? 0 : 3;
+    h->addresses = LocalAddresses();
+
+    h->map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(RepainNetShared),
+                                REPAIN_NET_SHARED_NAME);
+    if (!h->map) { err = L"Could not create the shared memory for the controllers."; delete h; return false; }
+    h->sh = (RepainNetShared*)MapViewOfFile(h->map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(RepainNetShared));
+    if (!h->sh) { CloseHandle(h->map); err = L"Could not map the shared memory."; delete h; return false; }
+    memset((void*)h->sh, 0, sizeof(RepainNetShared));
+    for (auto& sl : h->sh->slot) sl.xinputIndex = -1;
+    h->sh->magic = REPAIN_NET_SHARED_MAGIC;
+    h->sh->version = REPAIN_NET_SHARED_VERSION;
+    h->sh->heartbeat = (LONG)GetTickCount();
+
+    h->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(s.port);
+    a.sin_addr.s_addr = INADDR_ANY;
+    BOOL excl = TRUE;
+    setsockopt(h->listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&excl, sizeof excl);
+    if (h->listener == INVALID_SOCKET || bind(h->listener, (sockaddr*)&a, sizeof a) != 0 || listen(h->listener, 8) != 0) {
+        wchar_t b[200];
+        swprintf(b, 200, L"Cannot use TCP port %u (error %d). Another program may use it: pick another port.",
+                 (unsigned)s.port, WSAGetLastError());
+        err = b;
+        if (h->listener != INVALID_SOCKET) closesocket(h->listener);
+        UnmapViewOfFile(h->sh);
+        CloseHandle(h->map);
+        delete h;
+        return false;
+    }
+    gHost = h;
+    h->acceptT = std::thread(AcceptLoop);
+    h->serviceT = std::thread(ServiceLoop);
+    h->captureT = std::thread(CaptureLoop);
+    if (s.sound) h->audioT = std::thread(AudioLoop);
+    Log(L"netplay: hosting on TCP port %u (addresses %s), quality %d, sound %d, xinput proxy %s", (unsigned)s.port,
+        h->addresses.c_str(), s.quality, (int)s.sound, h->proxyOk ? L"present" : L"MISSING");
+    return true;
+}
+
+void StopHost() {
+    std::lock_guard<std::mutex> g(gHostMx);
+    HostState* h = gHost;
+    if (!h) return;
+    // say goodbye, give the writers a moment to send it
+    {
+        std::lock_guard<std::mutex> lk(h->mu);
+        static const char bye[] = "The host closed the game.";
+        for (auto& p : h->peers) PushCtrl(*p, MakeMsg(MSG_BYE, bye, (uint32_t)strlen(bye)));
+    }
+    Sleep(300);
+    h->stop = true;
+    closesocket(h->listener);
+    if (h->acceptT.joinable()) h->acceptT.join();
+    if (h->serviceT.joinable()) h->serviceT.join();
+    bool clean = JoinFor(h->captureT, h->captureDone, 3000);
+    clean = JoinFor(h->audioT, h->audioDone, 6000) && clean;
+    if (!clean) Log(L"netplay: a capture thread did not stop in time (game window not answering), left behind");
+    // a player in the middle of joining: the handshake times out within kSocketTimeoutMs
+    for (int i = 0; i < kSocketTimeoutMs / 20 + 50 && h->handshakes > 0; ++i) Sleep(20);
+    std::vector<std::shared_ptr<Peer>> peers;
+    {
+        std::lock_guard<std::mutex> lk(h->mu);
+        peers.swap(h->peers);
+    }
+    for (auto& p : peers) ReapPeer(p);
+    // the proxy stops using the block when the heartbeat is old: make it old now
+    InterlockedExchange(&h->sh->heartbeat, (LONG)(GetTickCount() - 10 * REPAIN_NET_HEARTBEAT_MS));
+    UnmapViewOfFile(h->sh);
+    CloseHandle(h->map);
+    gHost = nullptr;
+    if (clean && h->handshakes == 0) delete h;  // else leak the small state rather than free it under a thread
+    Log(L"netplay: hosting stopped");
+}
+
+bool Hosting() { return gHost != nullptr; }
+
+std::wstring HostStatus() {
+    std::lock_guard<std::mutex> g(gHostMx);
+    HostState* h = gHost;
+    if (!h) return std::wstring();
+    std::wstring s = L"Hosting on port " + std::to_wstring(h->set.port);
+    std::vector<int> ctl;
+    {
+        std::lock_guard<std::mutex> lk(h->mu);
+        for (auto& p : h->peers) ctl.push_back(p->lastIndex >= 0 ? (int)p->lastIndex + 1 : 0);
+    }
+    if (ctl.empty()) {
+        s += L": waiting for players";
+        if (!h->addresses.empty()) s += L" (this PC: " + h->addresses + L")";
+    } else {
+        s += L": " + std::to_wstring(ctl.size()) + (ctl.size() == 1 ? L" player joined (controller " : L" players joined (controllers ");
+        for (size_t i = 0; i < ctl.size(); ++i) {
+            if (i) s += L", ";
+            s += ctl[i] ? std::to_wstring(ctl[i]) : std::wstring(L"?");
+        }
+        s += L")";
+        wchar_t b[48];
+        swprintf(b, 48, L", %.1f Mbit/s each", h->mbps.load());
+        if (h->mbps > 0) s += b;
+    }
+    if (!h->proxyOk) s += L". xinput1_4.dll is missing in port\\build760: their controllers do not work";
+    else if (!h->haveWindow) s += L". Waiting for the game window";
+    if (h->audioState == 2) s += L". No sound for them (needs Windows 10 2004 or later)";
+    return s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Join
+// ---------------------------------------------------------------------------------------------------------------
+// The sound: waveOut with a short queue. Underrun -> wait for 60 ms of sound before playing again; more than
+// 250 ms queued -> drop the new piece (the picture and the sound stay close to the host).
+class SoundOut {
+public:
+    ~SoundOut() { Close(); }
+    void Play(const int16_t* pcm, size_t samples, uint32_t rate, uint16_t ch) {
+        if (!dev && !Open(rate, ch)) return;
+        if (rate != rate_ || ch != ch_) return;
+        Reap();
+        double queuedMs = queuedFrames_ * 1000.0 / rate_;
+        if (queuedMs > 250) return;
+        Buf* b = new Buf();
+        b->data.assign(pcm, pcm + samples);
+        b->h.lpData = (LPSTR)b->data.data();
+        b->h.dwBufferLength = (DWORD)(samples * sizeof(int16_t));
+        if (waveOutPrepareHeader(dev, &b->h, sizeof b->h) != MMSYSERR_NOERROR) { delete b; return; }
+        if (queued_.empty() && !paused_) { waveOutPause(dev); paused_ = true; }  // underrun: build up again
+        if (waveOutWrite(dev, &b->h, sizeof b->h) != MMSYSERR_NOERROR) {
+            waveOutUnprepareHeader(dev, &b->h, sizeof b->h);
+            delete b;
+            return;
+        }
+        queued_.push_back(b);
+        queuedFrames_ += samples / ch_;
+        if (paused_ && queuedFrames_ * 1000.0 / rate_ >= 60) { waveOutRestart(dev); paused_ = false; }
+    }
+    void Close() {
+        if (!dev) return;
+        waveOutReset(dev);
+        Reap();
+        waveOutClose(dev);
+        dev = nullptr;
+    }
+
+private:
+    struct Buf { WAVEHDR h = {}; std::vector<int16_t> data; };
+    HWAVEOUT dev = nullptr;
+    uint32_t rate_ = 0;
+    uint16_t ch_ = 0;
+    std::deque<Buf*> queued_;
+    size_t queuedFrames_ = 0;
+    bool paused_ = false;
+    bool Open(uint32_t rate, uint16_t ch) {
+        WAVEFORMATEX wf = {};
+        wf.wFormatTag = WAVE_FORMAT_PCM;
+        wf.nChannels = ch;
+        wf.nSamplesPerSec = rate;
+        wf.wBitsPerSample = 16;
+        wf.nBlockAlign = (WORD)(ch * 2);
+        wf.nAvgBytesPerSec = rate * wf.nBlockAlign;
+        if (waveOutOpen(&dev, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { dev = nullptr; return false; }
+        rate_ = rate;
+        ch_ = ch;
+        return true;
+    }
+    void Reap() {
+        while (!queued_.empty() && (queued_.front()->h.dwFlags & WHDR_DONE)) {
+            Buf* b = queued_.front();
+            queued_.pop_front();
+            queuedFrames_ -= b->data.size() / ch_;
+            waveOutUnprepareHeader(dev, &b->h, sizeof b->h);
+            delete b;
+        }
+    }
+};
+
+struct JoinState {
+    std::mutex mu;
+    std::vector<uint8_t> image;
+    int w = 0, h = 0;
+    std::wstring status = L"Connecting...";
+    int controller = 0, players = 0;
+    double fps = 0, mbps = 0, pingMs = -1;
+    std::atomic<bool> quit{false}, connected{false}, overlay{true};
+    HWND hwnd = nullptr, notify = nullptr;
+    std::wstring address;
+    uint16_t port = 0;
+    SOCKET sock = INVALID_SOCKET;
+    std::thread ui;
+    bool fullscreen = false;
+    WINDOWPLACEMENT place = {sizeof(WINDOWPLACEMENT)};
+    std::atomic<int> padIndex{-1};
+};
+static JoinState* gJoin = nullptr;
+
+static void SetJoinStatus(const std::wstring& s) {
+    { std::lock_guard<std::mutex> lk(gJoin->mu); gJoin->status = s; }
+    if (gJoin->hwnd) InvalidateRect(gJoin->hwnd, nullptr, FALSE);
+    Log(L"netplay join: %s", s.c_str());
+}
+
+static RepainNetPad ReadLocalPad(bool focused) {
+    JoinState* j = gJoin;
+    RepainNetPad p = {};
+    XInputDll& xi = XI();
+    if (xi.getState) {
+        // polling empty XInput slots is slow: look for a controller only every second
+        static double nextScan = 0;
+        int idx = j->padIndex;
+        XINPUT_STATE st;
+        if (idx >= 0 && xi.getState((DWORD)idx, &st) == ERROR_SUCCESS) {
+            memcpy(&p, &st.Gamepad, sizeof p);
+            return p;
+        }
+        if (NowS() >= nextScan) {
+            nextScan = NowS() + 1.0;
+            j->padIndex = -1;
+            for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
+                if (xi.getState(i, &st) == ERROR_SUCCESS) {
+                    j->padIndex = (int)i;
+                    memcpy(&p, &st.Gamepad, sizeof p);
+                    return p;
+                }
+        }
+    }
+    if (!focused) return p;
+    // no controller: the keyboard, as REPAIN's own keyboard fallback
+    auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    if (down(VK_UP)) p.buttons |= XINPUT_GAMEPAD_DPAD_UP;
+    if (down(VK_DOWN)) p.buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
+    if (down(VK_LEFT)) p.buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
+    if (down(VK_RIGHT)) p.buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+    if (down('Z')) p.buttons |= XINPUT_GAMEPAD_A;
+    if (down('X')) p.buttons |= XINPUT_GAMEPAD_B;
+    if (down('A')) p.buttons |= XINPUT_GAMEPAD_X;
+    if (down('S')) p.buttons |= XINPUT_GAMEPAD_Y;
+    if (down('Q')) p.buttons |= XINPUT_GAMEPAD_LEFT_SHOULDER;
+    if (down('W')) p.buttons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (down(VK_RETURN)) p.buttons |= XINPUT_GAMEPAD_START;
+    if (down(VK_TAB)) p.buttons |= XINPUT_GAMEPAD_BACK;
+    if (down('1')) p.lt = 255;
+    if (down('2')) p.rt = 255;
+    if (p.buttons & XINPUT_GAMEPAD_DPAD_LEFT) p.lx = -32767;
+    if (p.buttons & XINPUT_GAMEPAD_DPAD_RIGHT) p.lx = 32767;
+    if (p.buttons & XINPUT_GAMEPAD_DPAD_UP) p.ly = 32767;
+    if (p.buttons & XINPUT_GAMEPAD_DPAD_DOWN) p.ly = -32767;
+    return p;
+}
+
+// connect() that gives up after timeoutMs or when `quit` turns true (closing the window while connecting).
+static bool ConnectTimeout(SOCKET s, const sockaddr* a, int al, int timeoutMs, const std::atomic<bool>& quit) {
+    u_long nb = 1;
+    ioctlsocket(s, FIONBIO, &nb);
+    bool ok = false;
+    if (connect(s, a, al) == 0) ok = true;
+    else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+        for (int waited = 0; waited < timeoutMs && !quit; waited += 200) {
+            fd_set w, e;
+            FD_ZERO(&w); FD_ZERO(&e);
+            FD_SET(s, &w); FD_SET(s, &e);
+            timeval tv = {0, 200000};
+            int r = select(0, nullptr, &w, &e, &tv);
+            if (r < 0 || FD_ISSET(s, &e)) break;
+            if (r > 0 && FD_ISSET(s, &w)) { ok = true; break; }
+        }
+    }
+    nb = 0;
+    ioctlsocket(s, FIONBIO, &nb);
+    return ok;
+}
+
+static void JoinNet() {
+    JoinState* j = gJoin;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* wic = NewWic();
+    SoundOut sound;
+    std::string host = U8(j->address);
+    char ps[16];
+    snprintf(ps, sizeof ps, "%u", (unsigned)j->port);
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    SOCKET s = INVALID_SOCKET;
+    if (!wic) SetJoinStatus(L"Windows Imaging Component is not available.");
+    else if (getaddrinfo(host.c_str(), ps, &hints, &res) != 0 || !res)
+        SetJoinStatus(L"Cannot find the host \"" + j->address + L"\". Check the address.");
+    else {
+        s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        j->sock = s;
+        if (!ConnectTimeout(s, res->ai_addr, (int)res->ai_addrlen, 10000, j->quit)) {
+            if (!j->quit)
+                SetJoinStatus(L"Cannot connect to " + j->address + L":" + std::to_wstring(j->port) +
+                              L". Is the host hosting, and is the port open (router forwarding, firewall)?");
+            closesocket(s);
+            s = INVALID_SOCKET;
+        }
+    }
+    if (res) freeaddrinfo(res);
+    if (s != INVALID_SOCKET) {
+        TuneSocket(s);
+        char hello[8];
+        memcpy(hello, "RPNJ", 4);
+        memcpy(hello + 4, &kVersion, 4);
+        char reply[16];
+        uint32_t hv = 0, slot = 0, reason = 0;
+        if (!SendAll(s, hello, 8) || !RecvAll(s, reply, 16) || memcmp(reply, "RPNH", 4) != 0) {
+            SetJoinStatus(L"The host did not answer as a REPAIN host (another REPAIN version?).");
+        } else {
+            memcpy(&hv, reply + 4, 4);
+            memcpy(&slot, reply + 8, 4);
+            memcpy(&reason, reply + 12, 4);
+            if (!slot)
+                SetJoinStatus(reason == 1 ? L"The game is full: 3 players joined already."
+                                          : L"The host runs another REPAIN version: both must use the same release.");
+            else {
+                j->connected = true;
+                SetJoinStatus(L"Connected. Waiting for the picture...");
+                std::thread input([s, j] {
+                    RepainNetPad last = {};
+                    double lastT = 0, lastPing = 0;
+                    while (!j->quit && j->connected) {
+                        bool focused = GetForegroundWindow() == j->hwnd;
+                        RepainNetPad p = ReadLocalPad(focused);
+                        double t = NowS();
+                        if (memcmp(&p, &last, sizeof p) != 0 || t - lastT >= 0.1) {
+                            if (!SendMsg(s, MSG_PAD, &p, sizeof p)) break;
+                            last = p;
+                            lastT = t;
+                        }
+                        if (t - lastPing >= 1.0) {
+                            if (!SendMsg(s, MSG_PING, &t, 8)) break;
+                            lastPing = t;
+                        }
+                        Sleep(8);
+                    }
+                    j->connected = false;
+                });
+                std::vector<uint8_t> body, img;
+                uint8_t type;
+                double statT = NowS(), bytes = 0;
+                int frames = 0;
+                std::wstring bye;
+                while (!j->quit && RecvMsg(s, &type, body)) {
+                    double t = NowS();
+                    bytes += (double)body.size() + 5;
+                    if (type == MSG_FRAME && body.size() > 4) {
+                        int w = 0, h = 0;
+                        if (!JpegDecode(wic, body.data() + 4, body.size() - 4, img, &w, &h)) continue;
+                        frames++;
+                        std::lock_guard<std::mutex> lk(j->mu);
+                        j->image.swap(img);
+                        j->w = w;
+                        j->h = h;
+                        InvalidateRect(j->hwnd, nullptr, FALSE);
+                    } else if (type == MSG_AUDIO && body.size() > 8) {
+                        uint32_t rate;
+                        uint16_t ch;
+                        memcpy(&rate, body.data(), 4);
+                        memcpy(&ch, body.data() + 4, 2);
+                        if (ch >= 1 && ch <= 2 && rate >= 8000 && rate <= 192000)
+                            sound.Play((const int16_t*)(body.data() + 8), (body.size() - 8) / 2, rate, ch);
+                    } else if (type == MSG_RUMBLE && body.size() == 4) {
+                        uint16_t m[2];
+                        memcpy(m, body.data(), 4);
+                        int idx = j->padIndex;
+                        if (idx >= 0 && XI().setState) {
+                            XINPUT_VIBRATION v = {m[0], m[1]};
+                            XI().setState((DWORD)idx, &v);
+                        }
+                    } else if (type == MSG_INFO && body.size() == 8) {
+                        int32_t info[2];
+                        memcpy(info, body.data(), 8);
+                        std::lock_guard<std::mutex> lk(j->mu);
+                        j->controller = info[0];
+                        j->players = info[1];
+                    } else if (type == MSG_PONG && body.size() == 8) {
+                        double sent;
+                        memcpy(&sent, body.data(), 8);
+                        std::lock_guard<std::mutex> lk(j->mu);
+                        j->pingMs = (t - sent) * 1000.0;
+                    } else if (type == MSG_BYE) {
+                        bye = W(std::string(body.begin(), body.end()));
+                        break;
+                    }
+                    if (t - statT >= 2.0) {
+                        std::lock_guard<std::mutex> lk(j->mu);
+                        j->fps = frames / (t - statT);
+                        j->mbps = bytes * 8 / (t - statT) / 1e6;
+                        statT = t;
+                        bytes = 0;
+                        frames = 0;
+                    }
+                }
+                j->connected = false;
+                shutdown(s, SD_BOTH);
+                input.join();
+                if (XI().setState && j->padIndex >= 0) {  // stop any rumble the game left on
+                    XINPUT_VIBRATION v = {0, 0};
+                    XI().setState((DWORD)j->padIndex.load(), &v);
+                }
+                if (!j->quit)
+                    SetJoinStatus(!bye.empty() ? bye : L"The connection to the host was lost.");
+            }
+        }
+        closesocket(s);
+    }
+    sound.Close();
+    Rel(wic);
+    CoUninitialize();
+}
+
+static void ToggleFullscreen(HWND h) {
+    JoinState* j = gJoin;
+    DWORD style = GetWindowLongW(h, GWL_STYLE);
+    if (!j->fullscreen) {
+        MONITORINFO mi = {sizeof mi};
+        if (GetWindowPlacement(h, &j->place) && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            SetWindowLongW(h, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+            SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            j->fullscreen = true;
+        }
+    } else {
+        SetWindowLongW(h, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(h, &j->place);
+        SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        j->fullscreen = false;
+    }
+}
+
+static LRESULT CALLBACK JoinWndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    JoinState* j = gJoin;
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        int cw = std::max(1L, r.right), ch = std::max(1L, r.bottom);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bb = CreateCompatibleBitmap(dc, cw, ch);
+        HGDIOBJ old = SelectObject(mem, bb);
+        FillRect(mem, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        std::wstring status, line;
+        bool haveImage = false;
+        {
+            std::lock_guard<std::mutex> lk(j->mu);
+            status = j->status;
+            if (!j->image.empty() && j->w > 0) {
+                haveImage = true;
+                int dw = cw, dh = (int)((long long)cw * j->h / j->w);
+                if (dh > ch) { dh = ch; dw = (int)((long long)ch * j->w / j->h); }
+                BITMAPINFO bi = {};
+                bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+                bi.bmiHeader.biWidth = j->w;
+                bi.bmiHeader.biHeight = -j->h;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                SetStretchBltMode(mem, HALFTONE);
+                SetBrushOrgEx(mem, 0, 0, nullptr);
+                StretchDIBits(mem, (cw - dw) / 2, (ch - dh) / 2, dw, dh, 0, 0, j->w, j->h, j->image.data(), &bi,
+                              DIB_RGB_COLORS, SRCCOPY);
+            }
+            wchar_t b[256];
+            if (j->connected && haveImage) {
+                swprintf(b, 256, L" Controller %ls  |  %d players  |  ping %ls  |  %.0f FPS  |  %.1f Mbit/s  |  F11 full screen, F1 hide ",
+                         j->controller ? std::to_wstring(j->controller).c_str() : L"?", j->players,
+                         j->pingMs >= 0 ? (std::to_wstring((int)(j->pingMs + 0.5)) + L" ms").c_str() : L"-", j->fps, j->mbps);
+                line = b;
+            } else line = L" " + status + L" ";
+        }
+        if (j->overlay || !haveImage || !j->connected) {
+            HFONT f = CreateFontW(-MulDiv(15, GetDpiForWindow(h), 96), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                                  CLEARTYPE_QUALITY, 0, L"Segoe UI");
+            HGDIOBJ of = SelectObject(mem, f);
+            SetBkMode(mem, OPAQUE);
+            SetBkColor(mem, RGB(0, 0, 0));
+            SetTextColor(mem, RGB(255, 255, 255));
+            RECT tr = {10, 10, cw - 10, ch - 10};
+            DrawTextW(mem, line.c_str(), -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK);
+            SelectObject(mem, of);
+            DeleteObject(f);
+        }
+        BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bb);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (wp == VK_F11 || (wp == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { ToggleFullscreen(h); return 0; }
+        if (wp == VK_ESCAPE && j->fullscreen) { ToggleFullscreen(h); return 0; }
+        if (wp == VK_F1) { j->overlay = !j->overlay; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (m == WM_SYSKEYDOWN && wp == VK_F4) break;
+        if (m == WM_SYSKEYDOWN) return 0;  // Alt / F10 would open the menu and swallow the next key
+        return 0;
+    case WM_SYSCHAR: return 0;
+    case WM_CLOSE:
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+static void JoinUi() {
+    JoinState* j = gJoin;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc = {sizeof wc};
+    wc.lpfnWndProc = JoinWndProc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(101));
+    wc.lpszClassName = L"REPAINNetJoin";
+    RegisterClassExW(&wc);
+    UINT dpi = GetDpiForSystem();
+    RECT r = {0, 0, MulDiv(1280, dpi, 96), MulDiv(720, dpi, 96)};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    std::wstring title = L"RE:PAIN multiplayer -- " + j->address;
+    j->hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+                              CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    std::thread net(JoinNet);
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    j->quit = true;
+    j->connected = false;
+    if (j->sock != INVALID_SOCKET) shutdown(j->sock, SD_BOTH);  // wakes recv / connect
+    net.join();
+    j->hwnd = nullptr;
+    if (j->notify) PostMessageW(j->notify, WM_NET_JOIN_CLOSED, 0, 0);
+}
+
+bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, std::wstring& err) {
+    if (gJoin && !gJoin->quit) { err = L"Already joined."; return false; }
+    if (!WsaInit()) { err = L"Windows networking (Winsock) is not available."; return false; }
+    if (gJoin) {
+        if (gJoin->ui.joinable()) gJoin->ui.join();
+        delete gJoin;
+        gJoin = nullptr;
+    }
+    gJoin = new JoinState();
+    gJoin->notify = notify;
+    gJoin->address = address;
+    gJoin->port = port;
+    gJoin->ui = std::thread(JoinUi);
+    Log(L"netplay: joining %s:%u", address.c_str(), (unsigned)port);
+    return true;
+}
+
+bool Joined() { return gJoin && !gJoin->quit; }
+
+void CloseJoin() {
+    if (!gJoin) return;
+    if (gJoin->hwnd) PostMessageW(gJoin->hwnd, WM_CLOSE, 0, 0);
+    if (gJoin->ui.joinable()) gJoin->ui.join();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The MULTIPLAYER dialog: plain Win32 controls in a small modal window.
+// ---------------------------------------------------------------------------------------------------------------
+enum {
+    IDC_HOST_PORT = 1001, IDC_QUALITY, IDC_SOUND, IDC_HOST_BTN, IDC_JOIN_ADDR, IDC_JOIN_PORT, IDC_JOIN_BTN,
+    IDC_CANCEL_BTN
+};
+
+struct DlgState {
+    Settings* s;
+    int result = 0;
+    bool done = false;
+    HFONT font = nullptr, bold = nullptr;
+    std::wstring hostBlocked;
+};
+
+static std::wstring GetText(HWND dlg, int id) {
+    wchar_t b[256] = {};
+    GetDlgItemTextW(dlg, id, b, 256);
+    std::wstring s = b;
+    while (!s.empty() && iswspace(s.back())) s.pop_back();
+    while (!s.empty() && iswspace(s.front())) s.erase(0, 1);
+    return s;
+}
+static int ParsePort(const std::wstring& t) {
+    if (t.empty() || t.size() > 5) return -1;
+    for (wchar_t c : t) if (c < L'0' || c > L'9') return -1;
+    int p = _wtoi(t.c_str());
+    return p >= 1 && p <= 65535 ? p : -1;
+}
+
+static LRESULT CALLBACK DlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    DlgState* d = (DlgState*)GetWindowLongPtrW(h, GWLP_USERDATA);
+    switch (m) {
+    case WM_CREATE: {
+        d = (DlgState*)((CREATESTRUCTW*)lp)->lpCreateParams;
+        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)d);
+        return 0;
+    }
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id == IDC_HOST_BTN || (id == IDOK && GetFocus() && GetDlgCtrlID(GetFocus()) == IDC_HOST_PORT)) {
+            int p = ParsePort(GetText(h, IDC_HOST_PORT));
+            if (p < 1024) {
+                MessageBoxW(h, L"Enter a port number from 1024 to 65535 (for example 47400).", L"Multiplayer", MB_OK | MB_ICONWARNING);
+                return 0;
+            }
+            d->s->port = (uint16_t)p;
+            d->s->quality = (int)SendDlgItemMessageW(h, IDC_QUALITY, CB_GETCURSEL, 0, 0);
+            if (d->s->quality < 0) d->s->quality = QUALITY_NORMAL;
+            d->s->sound = IsDlgButtonChecked(h, IDC_SOUND) == BST_CHECKED;
+            d->result = 1;
+            d->done = true;
+            return 0;
+        }
+        if (id == IDC_JOIN_BTN || id == IDOK) {
+            std::wstring addr = GetText(h, IDC_JOIN_ADDR);
+            int p = ParsePort(GetText(h, IDC_JOIN_PORT));
+            // "1.2.3.4:5000" in the address box: take the port from there
+            size_t colon = addr.rfind(L':');
+            if (colon != std::wstring::npos && addr.find(L':') == colon) {
+                int p2 = ParsePort(addr.substr(colon + 1));
+                if (p2 > 0) { p = p2; addr.resize(colon); }
+            }
+            if (addr.empty()) {
+                MessageBoxW(h, L"Enter the host's address: the IP address (for example 192.168.1.20) or a name.",
+                            L"Multiplayer", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(h, IDC_JOIN_ADDR));
+                return 0;
+            }
+            if (p < 0) {
+                MessageBoxW(h, L"Enter the host's port number (1 to 65535).", L"Multiplayer", MB_OK | MB_ICONWARNING);
+                return 0;
+            }
+            d->s->joinAddress = addr;
+            d->s->joinPort = (uint16_t)p;
+            d->result = 2;
+            d->done = true;
+            return 0;
+        }
+        if (id == IDC_CANCEL_BTN || id == IDCANCEL) { d->done = true; return 0; }
+        break;
+    }
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = (HDC)wp;
+        SetBkMode(dc, TRANSPARENT);
+        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    }
+    case WM_CLOSE:
+        d->done = true;
+        return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_STANDARD_CLASSES};
+        InitCommonControlsEx(&icc);
+        WNDCLASSEXW wc = {sizeof wc};
+        wc.lpfnWndProc = DlgProc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+        wc.lpszClassName = L"REPAINNetDialog";
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    DlgState d;
+    d.s = &s;
+    d.hostBlocked = hostBlocked;
+    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
+    auto S = [dpi](int v) { return MulDiv(v, dpi, 96); };
+    const int W = 520, Hh = 432;
+    RECT wr = {0, 0, S(W), S(Hh)};
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    AdjustWindowRectExForDpi(&wr, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
+    RECT orc = {0, 0, 0, 0};
+    if (owner && !IsIconic(owner)) GetWindowRect(owner, &orc);
+    else { orc.right = GetSystemMetrics(SM_CXSCREEN); orc.bottom = GetSystemMetrics(SM_CYSCREEN); }
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int x = orc.left + ((orc.right - orc.left) - ww) / 2, y = orc.top + ((orc.bottom - orc.top) - wh) / 2;
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"REPAINNetDialog", L"RE:PAIN multiplayer", style, x, y, ww, wh,
+                               owner, nullptr, inst, &d);
+    if (!dlg) return 0;
+    d.font = CreateFontW(-S(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    d.bold = CreateFontW(-S(17), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    auto add = [&](const wchar_t* cls, const wchar_t* text, DWORD st, int x, int y, int w, int h, int id, bool bold = false,
+                   DWORD ex = 0) {
+        HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | st, S(x), S(y), S(w), S(h), dlg,
+                                 (HMENU)(INT_PTR)id, inst, nullptr);
+        SendMessageW(c, WM_SETFONT, (WPARAM)(bold ? d.bold : d.font), TRUE);
+        return c;
+    };
+    const int L = 20, CW = W - 40;
+    int yy = 14;
+    add(L"STATIC", L"Host a game", 0, L, yy, CW, 24, -1, true);
+    yy += 28;
+    std::wstring hostText = hostBlocked.empty()
+        ? L"PAIN starts on this PC. Up to 3 friends join and play with their controllers: you are player 1, they are "
+          L"controllers 2 to 4. Over the internet, forward the TCP port on your router, or all use a VPN "
+          L"(Tailscale, ZeroTier)."
+        : hostBlocked;
+    add(L"STATIC", hostText.c_str(), 0, L, yy, CW, 84, -1);
+    yy += 90;
+    add(L"STATIC", L"Port:", 0, L, yy + 3, 50, 22, -1);
+    HWND port = add(L"EDIT", std::to_wstring(s.port).c_str(), WS_TABSTOP | ES_NUMBER | WS_BORDER, L + 50, yy, 70, 24, IDC_HOST_PORT);
+    SendMessageW(port, EM_SETLIMITTEXT, 5, 0);
+    add(L"STATIC", L"Picture:", 0, L + 140, yy + 3, 60, 22, -1);
+    HWND q = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, L + 200, yy - 1, 280, 200, IDC_QUALITY);
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Low: 480p, about 4 Mbit/s per friend");
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Normal: 540p, about 6 Mbit/s per friend");
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"High: 720p, about 10 Mbit/s per friend");
+    SendMessageW(q, CB_SETCURSEL, (WPARAM)s.quality, 0);
+    yy += 34;
+    HWND snd = add(L"BUTTON", L"Send the game sound to the friends", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy, 300, 24, IDC_SOUND);
+    SendMessageW(snd, BM_SETCHECK, s.sound ? BST_CHECKED : BST_UNCHECKED, 0);
+    HWND hb = add(L"BUTTON", L"Host game", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130, yy - 2, 130, 30, IDC_HOST_BTN);
+    if (!hostBlocked.empty()) { EnableWindow(hb, FALSE); EnableWindow(port, FALSE); EnableWindow(q, FALSE); EnableWindow(snd, FALSE); }
+    yy += 46;
+    add(L"STATIC", L"", SS_ETCHEDHORZ, L, yy, CW, 2, -1);
+    yy += 14;
+    add(L"STATIC", L"Join a game", 0, L, yy, CW, 24, -1, true);
+    yy += 28;
+    add(L"STATIC",
+        L"See the host's screen and play with your controller (or the keyboard: arrows, Z X A S, Q W, 1 2, Enter, Tab). "
+        L"You do not need the game files.",
+        0, L, yy, CW, 62, -1);
+    yy += 70;
+    add(L"STATIC", L"Host address:", 0, L, yy + 3, 100, 22, -1);
+    HWND addr = add(L"EDIT", s.joinAddress.c_str(), WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER, L + 100, yy, 210, 24, IDC_JOIN_ADDR);
+    add(L"STATIC", L"Port:", 0, L + 322, yy + 3, 40, 22, -1);
+    HWND jp = add(L"EDIT", std::to_wstring(s.joinPort).c_str(), WS_TABSTOP | ES_NUMBER | WS_BORDER, L + 362, yy, 70, 24, IDC_JOIN_PORT);
+    SendMessageW(jp, EM_SETLIMITTEXT, 5, 0);
+    yy += 40;
+    add(L"BUTTON", L"Join", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130 - 140, yy, 130, 30, IDC_JOIN_BTN);
+    add(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130, yy, 130, 30, IDC_CANCEL_BTN);
+
+    if (owner) EnableWindow(owner, FALSE);
+    ShowWindow(dlg, SW_SHOW);
+    SetFocus(hostBlocked.empty() && s.joinAddress.empty() ? GetDlgItem(dlg, IDC_HOST_BTN) : addr);
+    MSG msg;
+    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (msg.message == WM_QUIT) PostQuitMessage((int)msg.wParam);  // keep the app's own quit
+    if (owner) EnableWindow(owner, TRUE);
+    DestroyWindow(dlg);
+    if (owner) SetForegroundWindow(owner);
+    DeleteObject(d.font);
+    DeleteObject(d.bold);
+    return d.result;
+}
+
+}  // namespace netplay

@@ -29,6 +29,7 @@ The main (big) pill shows the first step still to do, the others follow as small
   be written; `*.old` and `*.part` leftovers are deleted at the next start. `work\gamedata`, `work\hdd1`,
   `work\repain_settings.ini` and `work\launcher_state.ini` are never written (the zips do not contain them, and
   tar gets `--exclude` for each). If anything fails, `version.txt` is put back, so the update is offered again.
+- **MULTIPLAYER** (always shown: joining needs no game files) opens a small dialog, see *Multiplayer* below.
 - **Open logs folder** opens `work\`; **Discord** opens the `discord=` link (hidden when empty);
   **Release notes** opens the release page; **Check again** repeats the check.
 
@@ -43,6 +44,9 @@ has the window in each state.
 | `src\main.cpp` | window, drawing, PLAY / INSTALL, update check and update |
 | `src\http.cpp`, `src\http.h` | WinHTTP GET into memory / into a file with progress |
 | `src\json.h` | a minimal JSON reader for the release answer |
+| `src\netplay.cpp`, `src\netplay.h` | MULTIPLAYER: the dialog, the host (capture, sound, players) and the join window |
+| `src\netshared.h` | the shared memory between the host and the controller proxy |
+| `xinput_proxy\` | `xinput1_4.dll` for `port\build760`: the remote players' controllers |
 | `res\launcher.rc` | icon, `background.png` (embedded), manifest (per-monitor DPI), version info |
 | `res\make_icon.ps1` | rebuilds `res\repain.ico` from `work\mods\repain_logo.png` |
 | `launcher.ini` | packed next to `REPAIN.exe` in the programme zip |
@@ -57,9 +61,9 @@ With the project's portable toolchain (Git Bash shown; nothing is installed):
           -DCMAKE_TOOLCHAIN_FILE=E:/GAMES/PainRecomp/port/toolchain-portable.cmake
     cmake --build launcher/build
 
-The result is `launcher\build\REPAIN.exe` (~3 MB, mostly the background image; static CRT, so it needs no VC++
+The results are `launcher\build\REPAIN.exe` and `launcher\build\xinput1_4.dll`; `REPAIN.exe` (~3 MB, mostly the background image; static CRT, so it needs no VC++
 runtime DLL). `work\make_release.py` packs it, with `launcher.ini` and `version.txt`, at the root of
-`REPAIN-760-1-programme.zip`:
+`REPAIN-760-1-programme.zip`, and the DLL as `port\build760\xinput1_4.dll`:
 
     python work\make_release.py --tag v0.760-2026.12.01      (or: set REPAIN_TAG=v0.760-2026.12.01)
 
@@ -86,6 +90,8 @@ Only `http(s)://` links are ever opened.
 | `--root <dir>` | game folder (default: the exe's folder, or the first parent with `PlayPain760.cmd`) |
 | `--auto-update` | after the check: DOWNLOAD GAME DATA if the data is missing, else UPDATE if there is one |
 | `--install-from <image>` | INSTALL GAME with this .iso / .zip, without the file dialog |
+| `--host` | MULTIPLAYER: host with the saved settings (port, picture, sound) |
+| `--join <address[:port]>` | MULTIPLAYER: join this host |
 | `--quit-when-done` | exit when the above finishes: 0 done, 1 failed, 2 up to date (nothing to do), 3 check failed |
 | `REPAIN_UPDATE_URL` (environment) | replaces the GitHub API URL, e.g. a local fake `latest.json` |
 
@@ -105,7 +111,36 @@ First-time setup, tested the same way: extract only the programme zip into an em
 `test\shot.ps1 -ProcessId <pid> -Out <png>` grabs the window (PrintWindow); `test\compare.ps1` stacks the mockup
 above a screenshot.
 
+## Multiplayer
+
+PAIN's local multiplayer (Fortress and the other party modes) over the network, in the "remote play" way: the
+game runs on the host only.
+
+- **Host game**: the launcher listens on the TCP port (default 47400), then starts the game as PLAY does. For each
+  player who joins it sends the game window's picture (PrintWindow, JPEG through WIC, 30 FPS; *Picture* Low 480p /
+  Normal 540p / High 720p, about 4 / 6 / 10 Mbit/s per player) and the game's sound (WASAPI process loopback of
+  PainRecomp.exe, 48 kHz PCM, about 1.5 Mbit/s; Windows 10 2004 or later). The status line shows the players and
+  their controller numbers. When the game exits, the session ends.
+- **Controllers**: `port\build760\xinput1_4.dll` (from `xinput_proxy\`) is loaded by `PainRecomp.exe` instead of
+  the system one (Windows looks in the exe's folder first). It forwards everything to `System32\xinput1_4.dll`;
+  while the launcher hosts, each joined player shows up as one more XInput controller on a free index from 1 to 3,
+  so the game sees controllers 2 to 4. Index 0 is never taken, so the host keeps player 1 (controller or the
+  keyboard fallback). Rumble the game sets on those controllers goes back to the player. Without a session the
+  DLL only forwards, and the game itself needs no change.
+- **Join**: a window with the host's picture and sound; this PC's first controller (or the keyboard, same keys as
+  the game) is sent every 8 ms when it changes and at least every 100 ms. F11 or Alt+Enter: full screen; F1: hide
+  the info line (controller number, players, ping, FPS, Mbit/s).
+- A player who sends nothing for 6 s is dropped; so is a host that sends nothing for 6 s. Up to 3 players.
+- Over the internet the host must forward the TCP port on the router (or everyone uses a VPN such as Tailscale or
+  ZeroTier), and allow `REPAIN.exe` in the Windows firewall prompt the first time.
+- Settings are kept in `work\launcher_state.ini`, section `[netplay]`. The log lines start with `netplay:`.
+- The protocol is described at the top of `src\netplay.cpp` (version 2; host and players must run the same
+  release).
+
 ## Limitations
+
+- MULTIPLAYER sends JPEG pictures, not video: it needs more bandwidth than a video stream, and the delay is the
+  network's ping plus about one frame. The players hear the game, not each other (use Discord for voice).
 
 - tar gives no progress figure: the installing step shows a sweeping bar.
 - The first UPDATE on an install the launcher has never seen downloads the 1.3 GB data zip too (no recorded
