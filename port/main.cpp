@@ -117,6 +117,9 @@ unsigned rsx_dbg_last_draws(void);          /* draws in the last replayed frame 
 extern "C" void* rsx_window_handle(void);  /* rsx_d3d12_backend.c: the game window */
 extern "C" void gcm_stuck_report(void);     /* cellGcmSys.c: FIFO state + walker history */
 extern "C" void rsx_d3d12_stall_report(void);   /* rsx_d3d12_backend.c: pending draws, vertex ring, flips */
+extern "C" void linewatch_dump(void);        /* spu_coherency.c: LINEWATCH ring */
+extern "C" void spu_atomic_ring_dump_all(void); /* spu_channels.c: ATOMIC_RING lines */
+extern "C" void sys_event_history_dump(void); /* sys_event.c: recent event-queue pushes/receives, blocked receivers */
 extern "C" volatile long g_rsx_flips_total;       /* rsx_d3d12_backend.c: presents handed to the backend */
 extern "C" void pain_prof_trigger(double secs, const char* path);   /* pain_prof.cpp */
 }
@@ -440,6 +443,9 @@ static DWORD WINAPI boot_watchdog(LPVOID)
                     boot ? ": boot on the network-init renderer, exit 75 for a restart" : ": report only");
             gcm_stuck_report();
             rsx_d3d12_stall_report();
+            sys_event_history_dump();
+            linewatch_dump();
+            spu_atomic_ring_dump_all();   /* ATOMIC_RING lines: the last commits on each */
             if (reports < 3) {
                 char path[64]; snprintf(path, sizeof path, "stall_prof_%u.txt", ++reports);
                 pain_prof_trigger(6.0, path);

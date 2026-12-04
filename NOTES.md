@@ -2237,3 +2237,89 @@ places (PS3_BDVD_WRITES, HDD roots when set) and sys_fs_unlink refuses the disc 
 - Tested on the 07.60 v29d release with byte patches of the same four changes (FixFortressFreeze.ps1, user
   machine: RTX 3070): Area 51 Fortress plays, the defences are picked, the level renders, hits take points
   off the fortress, the process ends with its window. This source change was not built here (no toolchain).
+
+## The loaded-CPU freeze (30 Nov - 3 Dec): two causes found, a third form open
+- Tools added for it (all off or cheap by default):
+  - event history: every event-queue push / receive / SPU user event in a ring, plus the blocked receivers with
+    their registers and the guest structures they point at, printed by the watchdog's stall report
+    (sys_event_history_dump; EVT_HIST=0 turns it off);
+  - LINEWATCH=<ea>[,<ea>...] (4 lines): every write to those 128-byte lines -- PPU plain stores, stwcx./stdcx.,
+    SPU PUTLLC / PUTLLUC / PUT / GET -- with the whole line, in a ring printed by the stall report (it also turns
+    the inline PPU stores off, or they would be invisible);
+  - STALL_DUMP=<ea>:<len>[,...]: raw guest memory in the stall report.
+- (B) the GPU: the FIFO walker gave up on a self-JUMP park after 50 ms and followed `put`, dropping the commands
+  the late patch linked in (the frame's reference among them): the main thread spun in func_000F9CC4 on the
+  RSX ref for ever ("[cellGcmSys] FIFO resync (jump-park)" right before the stall, 2 stalls of 5). Same bug
+  as the Fortress "PICK YOUR DEFENSES" freeze above: fixed by GCM_PARK_RESYNC=0 (PR #3, dog6), which replaces
+  the GCM_PARK_GRACE_MS=3000 tried here.
+- (A) Havok's job queue: the main thread's critical section at 0x60BE3940 (cellSyncMutex word +0, recursion
+  count +4, owner +8, lv2 mutex id +0x10) shares its 128-byte line with the SPU-side job queue, and the SPU tasks
+  take tickets of that cellSyncMutex with GETLLAR/PUTLLC of the whole line. Caught by LINEWATCH (gt1): the main
+  thread stored recursion=1 at 0x60BE3944 and 1 us later an SPU PUTLLC committed the line with recursion=0 --
+  the PPU store had landed between the PUTLLC's memcmp and its memcpy (the PPU store fast path stores first and
+  checks "held" after; preempted host threads widen that window on a saturated CPU). The count then ran -1/0,
+  the main thread never released the mutex, the SPU tasks waited for their ticket for ever. The other stall
+  shapes (main thread waiting on the job semaphore 0x60BE3A00 or the worker-finished one 0x60BE3A80, Havok's
+  DynamicData at 0x60BE1CE0 showing a phantom active job) are the same corruption seen later.
+  Fix: PUTLLC commits only the 8-byte words the SPU changed, each by CAS against the reserved value; a CAS that
+  fails rolls back and fails the PUTLLC (the SPU retries) -- the 29 Nov change, reverted too early: the stalls
+  that "proved" it useless were mixed with (B).
+- Correction to 29 Nov: PPU_COH_FAST=0 did not lock every PPU store -- the lifted code's inline stores
+  (ppu_recomp.h vm_write*_inl) never reach VM_WRITE_COH; PPU_NO_INLINE_ST=1 does.
+- Validation of the PUTLLC fix (fix1-5, 5 x 20 min loaded, no diagnostics): 3 stalls of 5, and the fix caught
+  0 races. (A) as caught in gt1 is real but rare; it is not the main cause. Remaining shapes:
+  - fix1/fix3: the main thread loops in hkCriticalSection::enter (func_005238F4 / func_0053B3F0: lv2 mutex,
+    then cellSyncMutexTryLock + usleep(1) until it succeeds) on a critical section that stays taken -- in fix3
+    a different one, 0x60BE0710 -- with no SPU spinning on it: a lost unlock, or a ticket taken and never
+    served. (fix3 also had a FIFO resync, a consequence: the main thread stopped feeding the ring.)
+  - fix4: 0x60BE3940 free (F644/F644, recursion 0, no owner) but DynamicData numActive=2 with ppuWaiting=1,
+    spuWaiting=2 and the four queues empty: a lost update of the job counters; everybody waits for nothing.
+- With LINEWATCH on (inline PPU stores off): 3 x 20 min clean (lw2a-c). Not proof: the inline stores only take
+  their fast path on lines no SPU ever reserved (the reservation bitmap is sticky), where the slow path is the
+  same memcpy -- the watch slows the game, which hides the race (as soakdbg1 did on 29 Nov).
+- Added for the next capture (no cost unless it fires): cellSyncMutexTryLock reports a mutex that has failed
+  for 5 s on the same thread ("[SYNC] TRYLOCK WEDGED", with the whole line) and the last 24 atomic commits on
+  that line -- every successful SPU PUTLLC (image, pc) and every PPU cellSyncMutex CAS (host tid), with words
+  0-3 after the write (spu_atomic_ring_note / _dump in spu_channels.c). wd1/wd2: 2 x 20 min, no stall yet.
+
+## 4 Dec 2026 -- loaded-CPU freeze: the extra unlock on 0x60BE3940, narrowed down
+
+Instrumentation (all env-gated, in the build since 4 Dec):
+- `SYNC_OWNCHECK=60BE3940` -- ticket bookkeeping for that cellSyncMutex (spu_channels.c `spu_owncheck_commit`, called
+  from cellSync.c `sync_cas` and from the SPU PUTLLC commit): every m_order++ records the agent, every m_freed++ must
+  come from the holder of the served ticket; also reports a PPU Unlock by a non-holder (cellSync.c `sync_own_*`),
+  a PPU unlock while owner (+8) != -1, and any SPU PUTLLC that writes bytes of the line OUTSIDE the mutex word
+  (with the last GETLLAR into the same host LS line: ctx, host tid, how long ago).
+- `ATOMIC_RING_DEPTH=<n>` -- entries printed per line by the ring dump (default 120).
+- `GUEST_CALL_MAIN_TLS=1` -- old behaviour of ppu_guest_call (r13 = main TLS); see below.
+
+Findings:
+1. ot4 (stall after 3 min): the extra m_freed++ is a PPU unlock by the MAIN thread itself (host tid = main,
+   gtid 1, r13=0E007000), via hkCriticalSection::leave (func_005239B8 <- func_00527900 <- func_00432510), with
+   the mutex free (85918591) and main not holding it. The ring (+0x40 words) shows that after main's last legit
+   leave the line read owner=0E007000 (main) and recursion=0: main's next enter took the "owner == r13" recursive
+   path (no ticket), its leave then unlocked a mutex nobody held.
+2. ow2: `[OWNCHK] SPU PUTLLC img=302717835 pc=0BD8C ea=0x60BE3900 writes line word 8 outside the mutex:
+   C577C57800000000 -> C577C57900000001` -- the 20b1b8 taskset task's ticket take (GETLLAR, halfword insert via
+   lqx/shufb/stqx, PUTLLC from the SAME LS buffer) committed recursion=1 over 0: its LS copy of the line differed
+   from its own GETLLAR snapshot (resv_line, whose only writer is the GETLLAR, copied from the LS). So the LS line
+   changed between GETLLAR and PUTLLC -- and a stale owner (word 9) put back the same way gives exactly finding 1.
+   OPEN: who writes that LS line in between (another context sharing the LS? a context switch restoring an old LS?).
+   DMA is synchronous (spu_dma.h), the LS accessors are aligned, the SPU code is correct.
+3. ou1: a different form -- 3940 free, main asleep in enter's usleep(1) (lr 0x523954), no extra unlock.
+4. aq2: another form -- RSX parked on a self-jump at FIFO 0x38C160 (an SPU job never patched it), main at
+   0x2293F0; tid 19 (func_00528800, the SPU-notify handler) waiting on q=3; 0x013DB700 = 00006001.
+5. ppu_guest_call / _ct used r13 = PPU_TLS_TP (main's TLS) for every callback; now the caller's r13, or a TLS
+   block of its own for a host-only thread (ppu_callback_r13). PAIN's vblank/flip handlers (0x100CC8 / 0x100D38)
+   do not touch Havok, so this was not the cause here, but it is right.
+
+ROOT CAUSE (finding 2's OPEN question): the compiler. spu_channels.c's GETLLAR did `memcpy(ls, mem); memcpy(resv_line,
+ls)` -- the "one read, snapshot from the LS copy" fix of an earlier deadlock. LLVM's MemCpyOpt forwards the second
+copy's source to `mem` (nothing it can see writes `mem` in between): the IR of spu_wrch read `memcpy(ls, mem);
+memmove(resv_line, mem)` -- two reads of guest memory. PPU stores land on the line without the lock-line lock
+("store first, check after"), so one landing between the two reads left the SPU a STALE local-store line and a FRESH
+snapshot; the PUTLLC's memcmp(mem, resv_line) passed, and the word-wise commit wrote the stale words (recursion,
+owner) back over the PPU's store. Fix: read the line once with volatile 8-byte loads into a local buffer and fill
+both the LS and resv_line from it (checked in the IR: 16 `load atomic volatile i64`, no second read). Lesson: a
+"copy from the copy" in C is not a guarantee about how many times guest memory is read -- use volatile/atomic loads
+when the number of reads matters.
