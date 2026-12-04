@@ -46,7 +46,12 @@ has the window in each state.
 | `src\json.h` | a minimal JSON reader for the release answer |
 | `src\netplay.cpp`, `src\netplay.h` | MULTIPLAYER: the dialog, the host (capture, sound, players) and the join window |
 | `src\netshared.h` | the shared memory between the host and the controller proxy |
+| `src\present.cpp`, `src\present.h` | the join window's Direct3D 11 picture and shader chain |
 | `xinput_proxy\` | `xinput1_4.dll` for `port\build760`: the remote players' controllers |
+| `shaders\` | packed as `shaders\`: `chain.txt`, an example pass, how to write one |
+| `test\nettest.cpp` | `repain_nettest.exe`: automated MULTIPLAYER tests and several players on one PC |
+| `test\fake_xinput.cpp` | TEST ONLY: scripted controllers for `repain_nettest pads` where there are none |
+| `test\mingw-w64.cmake` | MinGW-w64 cross toolchain (CI / Linux builds) |
 | `res\launcher.rc` | icon, `background.png` (embedded), manifest (per-monitor DPI), version info |
 | `res\make_icon.ps1` | rebuilds `res\repain.ico` from `work\mods\repain_logo.png` |
 | `launcher.ini` | packed next to `REPAIN.exe` in the programme zip |
@@ -61,9 +66,11 @@ With the project's portable toolchain (Git Bash shown; nothing is installed):
           -DCMAKE_TOOLCHAIN_FILE=E:/GAMES/PainRecomp/port/toolchain-portable.cmake
     cmake --build launcher/build
 
-The results are `launcher\build\REPAIN.exe` and `launcher\build\xinput1_4.dll`; `REPAIN.exe` (~3 MB, mostly the background image; static CRT, so it needs no VC++
+The results are `launcher\build\REPAIN.exe`, `xinput1_4.dll` and `repain_nettest.exe` (and
+`test\fake_xinput1_4.dll`, for tests only); `REPAIN.exe` (~3 MB, mostly the background image; static CRT, so it needs no VC++
 runtime DLL). `work\make_release.py` packs it, with `launcher.ini` and `version.txt`, at the root of
-`REPAIN-760-1-programme.zip`, and the DLL as `port\build760\xinput1_4.dll`:
+`REPAIN-760-1-programme.zip`, the DLL as `port\build760\xinput1_4.dll`, `repain_nettest.exe` as
+`tools\repain_nettest.exe` and `shaders\`:
 
     python work\make_release.py --tag v0.760-2026.12.01      (or: set REPAIN_TAG=v0.760-2026.12.01)
 
@@ -91,7 +98,17 @@ Only `http(s)://` links are ever opened.
 | `--auto-update` | after the check: DOWNLOAD GAME DATA if the data is missing, else UPDATE if there is one |
 | `--install-from <image>` | INSTALL GAME with this .iso / .zip, without the file dialog |
 | `--host` | MULTIPLAYER: host with the saved settings (port, picture, sound) |
-| `--join <address[:port]>` | MULTIPLAYER: join this host |
+| `--join <address[:port]>` | MULTIPLAYER: join this host (only the join window opens; the launcher quits with it) |
+| `--port <n>` | MULTIPLAYER port for `--host` / `--join` |
+| `--test-source` | host without the game: a numbered test picture and a 440 Hz tone (tests) |
+| `--hide-host-pads` | host: the game sees only controller 1; 2-4 are for joined players (several players on one PC) |
+| `--net-status <file>` | host: write the session state as JSON every 500 ms |
+| `--pad <1..4>` | join: send this controller only (several join windows on one PC) |
+| `--bot <n>` | join: send a scripted pad instead of a controller (tests) |
+| `--report <file>` | join: write what arrived (pictures, sound, rumble, controller number...) as JSON every 500 ms |
+| `--no-sound`, `--no-shaders`, `--shaders-dir <dir>` | join: no sound / GDI drawing / another shader folder |
+| `--place x,y,w,h` | join: window position and size |
+| `--exit-after <s>`, `--offline`, `--multi-instance` | tests: close after s seconds, no update check, next to another launcher |
 | `--quit-when-done` | exit when the above finishes: 0 done, 1 failed, 2 up to date (nothing to do), 3 check failed |
 | `REPAIN_UPDATE_URL` (environment) | replaces the GitHub API URL, e.g. a local fake `latest.json` |
 
@@ -136,6 +153,34 @@ game runs on the host only.
 - Settings are kept in `work\launcher_state.ini`, section `[netplay]`. The log lines start with `netplay:`.
 - The protocol is described at the top of `src\netplay.cpp` (version 2; host and players must run the same
   release).
+- A player keeps their controller number for the whole session: when one leaves, the others are not renumbered;
+  a newcomer takes the lowest free number.
+- **Picture shaders** (join window, F2 on/off, *Picture shaders* in the dialog): Direct3D 11 runs the chain in
+  `shaders\chain.txt` on the received picture -- built-in `fxaa` (anti-aliasing), `sharpen`, `light` (local
+  contrast and colour), or the player's own `.hlsl` files (`shaders\README.txt`). Default without `chain.txt`:
+  fxaa, sharpen. A pass that does not compile is left out (logged); without Direct3D 11 the window draws with
+  GDI. Only the player's own picture changes. In the game itself, `res_scale` (F1 overlay) is the
+  anti-aliasing (2x to 4x supersampling).
+
+### Testing MULTIPLAYER on one PC
+
+`repain_nettest.exe` (in `launcher\build`, or `tools\` in the release) runs each player as its own `REPAIN.exe`
+process on this PC:
+
+    repain_nettest auto                      no game needed: 31 checks, exit code 0 = all passed
+    repain_nettest pads                      the controllers through join windows (needs controllers 1-4,
+                                             or test\fake_xinput1_4.dll as the system XInput: CI / Wine)
+    repain_nettest local --players 2         play: the real game with controller 1, a join window for each of
+                                             controllers 2 and 3; in the game they are 2 and 3, via the network
+
+`auto` starts a test host (`--test-source`) and three bot players, and plays the game's part itself: it loads
+`xinput1_4.dll` and polls it like PainRecomp.exe. It checks the connection, the controller numbers, each bot's
+pad as the game sees it, the input delay, the pictures (numbered test frames read back after JPEG), the sound,
+the rumble, the picture shaders, a full game, a player who drops out (numbers stay) and comes back, the end of
+the session, a slow player (the others keep 30 FPS), a host crash, and that without a session the proxy answers
+exactly like the system XInput. Reports and logs stay in `%TEMP%\repain_nettest_<pid>` when a check fails.
+
+Under Wine (Linux CI), the proxy must be loaded as a native DLL: `WINEDLLOVERRIDES="xinput1_4=n,b"`.
 
 ## Limitations
 

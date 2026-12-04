@@ -7,9 +7,9 @@
 #pragma once
 #include <stdint.h>
 
-#define REPAIN_NET_SHARED_NAME L"Local\\REPAIN_NETPLAY_PADS_v1"
+#define REPAIN_NET_SHARED_NAME L"Local\\REPAIN_NETPLAY_PADS_v2"
 #define REPAIN_NET_SHARED_MAGIC 0x534E5052u  // "RPNS"
-#define REPAIN_NET_SHARED_VERSION 1u
+#define REPAIN_NET_SHARED_VERSION 2u
 #define REPAIN_NET_SLOTS 3                    // remote players: XInput indexes 1..3 (index 0 stays the host's)
 #define REPAIN_NET_HEARTBEAT_MS 3000u          // the proxy ignores the block when the launcher stops writing
 
@@ -33,6 +33,8 @@ struct RepainNetShared {
     uint32_t magic, version;
     volatile long heartbeat;     // launcher: GetTickCount() at least once a second
     volatile long proxySeen;     // proxy: GetTickCount() of the game's last XInputGetState (the launcher shows it)
+    volatile long hideRealPads;  // launcher: 1 = the game sees only the real controller at index 0; indexes 1..3
+                                 // are for joined players (several players on one PC, for tests)
     RepainNetSlot slot[REPAIN_NET_SLOTS];
 };
 #pragma pack(pop)

@@ -6,8 +6,10 @@
 // netplay session (the shared block of src/netshared.h exists and its heartbeat is fresh) does it answer for
 // indexes the real XInput reports as empty:
 //   - index 0 is never taken: with no pad there, the game's keyboard fallback drives player 1 (the host);
-//   - the active remote slots take the free indexes 1..3 in slot order; the proxy writes the index back so the
-//     launcher can tell each player which controller they are;
+//   - each active remote slot takes the lowest free index from 1 to 3 and keeps it while it stays (a player leaving
+//     does not renumber the others); the proxy writes the index back so the launcher can tell each player which
+//     controller they are;
+//   - with "hide the host's pads" (several players on one PC) the real controllers 1..3 are not shown to the game;
 //   - XInputSetState on such an index stores the rumble for the launcher to send to that player.
 // So nothing changes for a single player, and the game itself needs no change.
 #define WIN32_LEAN_AND_MEAN
@@ -91,20 +93,31 @@ static RepainNetShared* Shared() {
     return s;
 }
 
-// The slot shown at XInput index `idx`, or -1. Writes every slot's index back to the block.
+// The slot shown at XInput index `idx`, or -1. Each active slot keeps the index it was given while it stays active
+// (a player leaving must not renumber the others in the middle of a game); a new slot takes the lowest free index
+// from 1 to 3 that no real controller uses. Writes every slot's index back to the block for the launcher.
 static int SlotForIndex(RepainNetShared* s, DWORD idx) {
-    int result = -1, next = 0;
-    LONG given[REPAIN_NET_SLOTS] = {-1, -1, -1};
-    for (DWORD i = 1; i < XUSER_MAX_COUNT; ++i) {
-        if (gRealConnected[i]) continue;  // a real controller keeps its index
-        while (next < REPAIN_NET_SLOTS && !s->slot[next].active) ++next;
-        if (next >= REPAIN_NET_SLOTS) break;
-        given[next] = (LONG)i;
-        if (i == idx) result = next;
-        ++next;
+    LONG given[REPAIN_NET_SLOTS];
+    bool taken[XUSER_MAX_COUNT] = {true, false, false, false};  // index 0 is the host's
+    for (DWORD i = 1; i < XUSER_MAX_COUNT; ++i) taken[i] = gRealConnected[i] != 0;
+    for (int k = 0; k < REPAIN_NET_SLOTS; ++k) {  // keep what each player already has
+        LONG cur = s->slot[k].xinputIndex;
+        given[k] = -1;
+        if (s->slot[k].active && cur >= 1 && cur < XUSER_MAX_COUNT && !taken[cur]) {
+            given[k] = cur;
+            taken[cur] = true;
+        }
     }
-    for (int k = 0; k < REPAIN_NET_SLOTS; ++k)
+    for (int k = 0; k < REPAIN_NET_SLOTS; ++k) {  // newcomers: the lowest free index
+        if (!s->slot[k].active || given[k] >= 0) continue;
+        for (DWORD i = 1; i < XUSER_MAX_COUNT; ++i)
+            if (!taken[i]) { given[k] = (LONG)i; taken[i] = true; break; }
+    }
+    int result = -1;
+    for (int k = 0; k < REPAIN_NET_SLOTS; ++k) {
         if (s->slot[k].xinputIndex != given[k]) InterlockedExchange(&s->slot[k].xinputIndex, given[k]);
+        if (given[k] == (LONG)idx) result = k;
+    }
     return result;
 }
 
@@ -138,10 +151,18 @@ static int RemoteSlot(DWORD idx, RepainNetShared** out) {
     return SlotForIndex(s, idx);
 }
 
+// While the launcher hosts with "hide the host's other controllers" (several players on one PC), the real
+// controllers at indexes 1..3 are not shown to the game: those indexes are for the joined players only.
+static bool RealHidden(DWORD idx) {
+    if (idx == 0 || idx >= XUSER_MAX_COUNT) return false;
+    RepainNetShared* s = Shared();
+    return s && s->hideRealPads;
+}
+
 static DWORD GetStateCommon(GetStateFn real, DWORD idx, XINPUT_STATE* st) {
     Init();
     if (!st) return ERROR_BAD_ARGUMENTS;
-    DWORD r = real ? real(idx, st) : ERROR_DEVICE_NOT_CONNECTED;
+    DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : real ? real(idx, st) : ERROR_DEVICE_NOT_CONNECTED;
     if (idx < XUSER_MAX_COUNT) gRealConnected[idx] = (r == ERROR_SUCCESS);
     if (r == ERROR_SUCCESS || idx >= XUSER_MAX_COUNT) return r;
     if (gShared) gShared->proxySeen = (LONG)GetTickCount();
@@ -171,12 +192,13 @@ DWORD WINAPI XInputSetState(DWORD idx, XINPUT_VIBRATION* v) {
             return ERROR_SUCCESS;
         }
     }
+    if (RealHidden(idx)) return ERROR_DEVICE_NOT_CONNECTED;
     return R.setState ? R.setState(idx, v) : ERROR_DEVICE_NOT_CONNECTED;
 }
 
 DWORD WINAPI XInputGetCapabilities(DWORD idx, DWORD flags, XINPUT_CAPABILITIES* c) {
     Init();
-    DWORD r = R.getCaps ? R.getCaps(idx, flags, c) : ERROR_DEVICE_NOT_CONNECTED;
+    DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : R.getCaps ? R.getCaps(idx, flags, c) : ERROR_DEVICE_NOT_CONNECTED;
     if (r == ERROR_SUCCESS || !c || idx >= XUSER_MAX_COUNT || gRealConnected[idx]) return r;
     RepainNetShared* s = nullptr;
     if (RemoteSlot(idx, &s) < 0) return r;
@@ -194,7 +216,7 @@ void WINAPI XInputEnable(BOOL on) { Init(); if (R.enable) R.enable(on); }
 
 DWORD WINAPI XInputGetBatteryInformation(DWORD idx, BYTE dev, XINPUT_BATTERY_INFORMATION* b) {
     Init();
-    DWORD r = R.getBattery ? R.getBattery(idx, dev, b) : ERROR_DEVICE_NOT_CONNECTED;
+    DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : R.getBattery ? R.getBattery(idx, dev, b) : ERROR_DEVICE_NOT_CONNECTED;
     if (r == ERROR_SUCCESS || !b || idx >= XUSER_MAX_COUNT || gRealConnected[idx]) return r;
     RepainNetShared* s = nullptr;
     if (RemoteSlot(idx, &s) < 0) return r;
@@ -225,6 +247,10 @@ DWORD WINAPI XInputPowerOffController(DWORD idx) {
     Init();
     return R.powerOff ? R.powerOff(idx) : ERROR_DEVICE_NOT_CONNECTED;
 }
+
+// Not an XInput function: tells the launcher's test harness that this is the REPAIN proxy, and which shared-memory
+// version it speaks.
+DWORD WINAPI RepainProxyInfo() { return REPAIN_NET_SHARED_VERSION; }
 
 }  // extern "C"
 

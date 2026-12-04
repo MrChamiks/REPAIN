@@ -30,6 +30,7 @@ struct Settings {
     bool sound = true;
     std::wstring joinAddress;  // the last host joined
     uint16_t joinPort = 47400;
+    bool shaders = true;       // join window: improve the picture with the shader chain (present.h)
 };
 
 void LoadSettings(const std::wstring& stateFile, Settings& s);
@@ -39,14 +40,33 @@ void SaveSettings(const std::wstring& stateFile, const Settings& s);
 // `hostBlocked`: why hosting is not possible here (empty = possible), shown in the dialog.
 int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked);
 
+// Options for tests and for several players on one PC (launcher\test\nettest.cpp uses them).
+struct HostOptions {
+    bool testSource = false;   // no game: send a numbered test picture and a 440 Hz tone
+    bool hideHostPads = false; // the game sees only the host's controller 1; 2 to 4 are for joined players, so
+                               // join windows on the same PC (--pad) can use the other controllers
+    std::wstring statusFile;   // write the host state as JSON every 500 ms
+};
+struct JoinOptions {
+    int bot = 0;               // 1..9: send a scripted pad (id, counter, time) instead of a controller
+    int pad = -1;              // use only this XInput controller (0..3); -1 = the first one found
+    bool sound = true;         // play the host's sound
+    std::wstring reportFile;   // write what this player received as JSON every 500 ms and at the end
+    double exitAfter = 0;      // close the window after this many seconds (0 = never)
+    int slowMs = 0;            // tests: wait this long after each picture (a slow PC or link)
+    bool shaders = true;       // the shader chain (F2 switches it in the window); false = GDI drawing as before
+    std::wstring shaderDir;    // chain.txt and .hlsl files (present.h); empty = the built-in default chain
+    RECT place = {0, 0, 0, 0}; // window position and size (all 0 = default)
+};
+
 // Host. `proxyDll`: port\build760\xinput1_4.dll -- without it the friends' controllers do not reach the game.
-bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std::wstring& err);
+bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, const HostOptions& o, std::wstring& err);
 void StopHost();
 bool Hosting();
 std::wstring HostStatus();  // one line for the launcher's status
 
 // Join. Opens the join window on its own thread; WM_NET_JOIN_CLOSED when it closes.
-bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, std::wstring& err);
+bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, const JoinOptions& o, std::wstring& err);
 bool Joined();
 void CloseJoin();
 

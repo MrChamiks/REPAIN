@@ -33,6 +33,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -44,6 +45,7 @@
 
 #include "netplay.h"
 #include "netshared.h"
+#include "present.h"
 
 #ifndef PW_RENDERFULLCONTENT
 #define PW_RENDERFULLCONTENT 0x00000002
@@ -89,6 +91,27 @@ static std::string U8(const std::wstring& w) {
     std::string s(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
     return s;
+}
+
+// Writes `text` to `path` through a temporary file, so a reader never sees half a file.
+static void WriteFileAtomic(const std::wstring& path, const std::string& text) {
+    if (path.empty()) return;
+    std::wstring tmp = path + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD w = 0;
+    WriteFile(f, text.data(), (DWORD)text.size(), &w, nullptr);
+    CloseHandle(f);
+    MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+static std::string JsonStr(const std::string& s) {
+    std::string o = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += c; }
+        else if ((unsigned char)c < 0x20) o += ' ';
+        else o += c;
+    }
+    return o + "\"";
 }
 
 static double NowS() {
@@ -304,6 +327,48 @@ static bool JpegDecode(IWICImagingFactory* f, const uint8_t* data, size_t n, std
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The test picture (HostOptions::testSource): 640x360, the frame number in 32 black/white blocks along the top and,
+// inverted, along the bottom. A bot player reads both rows back after JPEG and checks them against the number in
+// the message: a wrong or torn picture shows up as a frame error.
+// ---------------------------------------------------------------------------------------------------------------
+static const int kTestW = 640, kTestH = 360, kTestBlock = kTestW / 32;
+
+static void TestPicture(uint32_t number, std::vector<uint8_t>& px) {
+    px.assign((size_t)kTestW * kTestH * 4, 0);
+    uint8_t r = (uint8_t)(60 + (number * 7) % 120), g = (uint8_t)(60 + (number * 13) % 120), b = (uint8_t)(60 + (number * 3) % 120);
+    for (int y = 0; y < kTestH; ++y)
+        for (int x = 0; x < kTestW; ++x) {
+            uint8_t* p = &px[((size_t)y * kTestW + x) * 4];
+            bool top = y < 40, bottom = y >= kTestH - 40;
+            if (top || bottom) {
+                bool bit = ((number >> (x / kTestBlock)) & 1) != 0;
+                if (bottom) bit = !bit;
+                uint8_t v = bit ? 255 : 0;
+                p[0] = p[1] = p[2] = v;
+            } else {
+                p[0] = b; p[1] = g; p[2] = r;
+                if (((x + (int)number * 4) / 40 + y / 40) % 2 == 0) { p[0] /= 2; p[1] /= 2; p[2] /= 2; }  // moving checks
+            }
+        }
+}
+
+// The frame number back from a decoded test picture, or false if the rows do not agree.
+static bool TestPictureNumber(const std::vector<uint8_t>& bgra, int w, int h, uint32_t* number) {
+    if (w <= 0 || h <= 0) return false;
+    uint32_t top = 0, bottom = 0;
+    for (int i = 0; i < 32; ++i) {
+        int x = (i * kTestBlock + kTestBlock / 2) * w / kTestW;
+        int yt = 20 * h / kTestH, yb = (kTestH - 20) * h / kTestH;
+        const uint8_t* pt = &bgra[((size_t)yt * w + x) * 4];
+        const uint8_t* pb = &bgra[((size_t)yb * w + x) * 4];
+        if ((pt[0] + pt[1] + pt[2]) / 3 > 128) top |= 1u << i;
+        if ((pb[0] + pb[1] + pb[2]) / 3 <= 128) bottom |= 1u << i;
+    }
+    *number = top;
+    return top == bottom;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------------------------------------------
 void LoadSettings(const std::wstring& f, Settings& s) {
@@ -317,6 +382,7 @@ void LoadSettings(const std::wstring& f, Settings& s) {
     s.joinAddress = buf;
     p = GetPrivateProfileIntW(sec, L"join_port", 47400, f.c_str());
     s.joinPort = (uint16_t)(p >= 1 && p <= 65535 ? p : 47400);
+    s.shaders = GetPrivateProfileIntW(sec, L"shaders", 1, f.c_str()) != 0;
 }
 void SaveSettings(const std::wstring& f, const Settings& s) {
     const wchar_t* sec = L"netplay";
@@ -325,6 +391,7 @@ void SaveSettings(const std::wstring& f, const Settings& s) {
     WritePrivateProfileStringW(sec, L"sound", s.sound ? L"1" : L"0", f.c_str());
     WritePrivateProfileStringW(sec, L"join_address", s.joinAddress.c_str(), f.c_str());
     WritePrivateProfileStringW(sec, L"join_port", std::to_wstring(s.joinPort).c_str(), f.c_str());
+    WritePrivateProfileStringW(sec, L"shaders", s.shaders ? L"1" : L"0", f.c_str());
 }
 
 // Picture height and JPEG quality per setting. At 30 FPS: about 4, 6 and 10 Mbit/s for each player.
@@ -374,6 +441,9 @@ struct HostState {
     std::atomic<double> mbps{0};
     std::atomic<int> handshakes{0};  // Handshake threads still running
     std::atomic<bool> captureDone{false}, audioDone{false};
+    HostOptions opt;
+    std::atomic<uint32_t> framesSent{0}, audioSent{0};
+    std::atomic<int> joinsEver{0}, refusals{0};
 };
 
 // Joins a thread that sets `done` at its end; after `ms` it is detached instead (a hung game window can block
@@ -497,6 +567,7 @@ static void Handshake(HostState* h, SOCKET s, std::string addr) {
     uint32_t sl1 = p ? (uint32_t)(p->slot + 1) : 0;
     memcpy(reply + 8, &sl1, 4);
     memcpy(reply + 12, &reason, 4);
+    if (!p) h->refusals++;
     if (!SendAll(s, reply, 16) || !p) {
         Log(L"netplay: %s refused (%s)", W(addr).c_str(),
             reason == 2 ? L"other netplay version" : reason == 1 ? L"game full" : L"send failed");
@@ -504,6 +575,7 @@ static void Handshake(HostState* h, SOCKET s, std::string addr) {
         else closesocket(s);
         return;
     }
+    h->joinsEver++;
     Log(L"netplay: %s joined (slot %d)", W(addr).c_str(), p->slot + 1);
     p->reader = std::thread(PeerReader, p);
     p->writer = std::thread(PeerWriter, p);
@@ -583,7 +655,26 @@ static void CaptureLoop() {
     double nextFind = 0, next = NowS(), statT = NowS(), bytes = 0;
     uint32_t number = 0;
     std::vector<uint8_t> jpeg;
-    while (!h->stop) {
+    std::vector<uint8_t> testPx;
+    if (h->opt.testSource) h->haveWindow = true;
+    while (!h->stop && h->opt.testSource) {  // tests: no game, a numbered picture at 30 FPS
+        double t = NowS();
+        if (!wic || PeerCount(h) == 0) { Sleep(20); next = NowS(); continue; }
+        if (t < next) { Sleep((DWORD)std::max(1.0, (next - t) * 1000.0)); continue; }
+        next = std::max(next + 1.0 / fps, t - 0.1);
+        uint32_t n = number + 1;
+        TestPicture(n, testPx);
+        if (!JpegEncode(wic, testPx.data(), kTestW, kTestH, kTestW * 4, kTestW, kTestH, q, jpeg)) { Sleep(100); continue; }
+        number = n;
+        MsgPtr m = std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &number, 4, jpeg.data(), (uint32_t)jpeg.size()));
+        std::lock_guard<std::mutex> lk(h->mu);
+        for (auto& p : h->peers) {
+            { std::lock_guard<std::mutex> pl(p->mu); p->frame = m; p->frameNum = number; }
+            p->cv.notify_one();
+        }
+        h->framesSent++;
+    }
+    while (!h->stop && !h->opt.testSource) {
         double t = NowS();
         if (t >= nextFind || (game && !IsWindow(game))) {
             DWORD pid = 0;
@@ -632,6 +723,7 @@ static void CaptureLoop() {
                 p->cv.notify_one();
             }
         }
+        h->framesSent++;
         if (t - statT >= 5.0) {
             h->mbps = bytes * 8.0 / (t - statT) / 1e6;
             statT = t;
@@ -741,8 +833,29 @@ static void PushAudio(HostState* h, const std::vector<int16_t>& pcm) {
     }
 }
 
+// tests: a 440 Hz tone in 20 ms pieces, paced by the clock
+static void TestToneLoop(HostState* h) {
+    const int n = kAudioRate / 50;
+    std::vector<int16_t> c((size_t)n * kAudioChannels);
+    double phase = 0, next = NowS();
+    h->audioState = 1;
+    while (!h->stop) {
+        double t = NowS();
+        if (t < next) { Sleep((DWORD)std::max(1.0, (next - t) * 1000.0)); continue; }
+        next = std::max(next + 0.02, t - 0.1);
+        for (int i = 0; i < n; ++i) {
+            int16_t v = (int16_t)(8000.0 * sin(phase));
+            phase += 2.0 * 3.14159265358979 * 440.0 / kAudioRate;
+            for (int k = 0; k < kAudioChannels; ++k) c[(size_t)i * kAudioChannels + k] = v;
+        }
+        if (phase > 6.283185307179586) phase -= 6.283185307179586 * floor(phase / 6.283185307179586);
+        if (PeerCount(h)) { PushAudio(h, c); h->audioSent++; }
+    }
+}
+
 static void AudioLoop() {
     HostState* h = gHost;
+    if (h->opt.testSource) { TestToneLoop(h); h->audioDone = true; return; }
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::vector<int16_t> chunk;
     const size_t chunkSamples = kAudioRate / 50 * kAudioChannels;  // 20 ms
@@ -806,7 +919,7 @@ static void AudioLoop() {
                 while (chunk.size() >= chunkSamples) {
                     std::vector<int16_t> c(chunk.begin(), chunk.begin() + chunkSamples);
                     chunk.erase(chunk.begin(), chunk.begin() + chunkSamples);
-                    if (PeerCount(h)) PushAudio(h, c);
+                    if (PeerCount(h)) { PushAudio(h, c); h->audioSent++; }
                 }
             }
             if (fail) break;
@@ -836,9 +949,32 @@ static void ReapPeer(const std::shared_ptr<Peer>& p) {
     Log(L"netplay: %s left", W(p->addr).c_str());
 }
 
+static void WriteHostStatus(HostState* h) {
+    std::string j = "{\"port\":" + std::to_string(h->set.port) + ",\"players\":[";
+    {
+        std::lock_guard<std::mutex> lk(h->mu);
+        bool first = true;
+        for (auto& p : h->peers) {
+            if (!first) j += ",";
+            first = false;
+            j += "{\"slot\":" + std::to_string(p->slot + 1) + ",\"address\":" + JsonStr(p->addr) +
+                 ",\"controller\":" + std::to_string(p->lastIndex >= 0 ? p->lastIndex + 1 : 0) +
+                 ",\"dead\":" + (p->dead ? "true" : "false") + "}";
+        }
+    }
+    j += "],\"framesSent\":" + std::to_string(h->framesSent.load()) + ",\"audioSent\":" + std::to_string(h->audioSent.load()) +
+         ",\"audioState\":" + std::to_string(h->audioState.load()) + ",\"joinsEver\":" + std::to_string(h->joinsEver.load()) +
+         ",\"refusals\":" + std::to_string(h->refusals.load()) + ",\"proxySeenMsAgo\":" +
+         std::to_string(h->sh->proxySeen ? (long)(GetTickCount() - (DWORD)h->sh->proxySeen) : -1L) +
+         ",\"stopping\":" + (h->stop ? "true" : "false") + "}\n";
+    WriteFileAtomic(h->opt.statusFile, j);
+}
+
 static void ServiceLoop() {
     HostState* h = gHost;
+    double nextStatus = 0;
     while (!h->stop) {
+        if (!h->opt.statusFile.empty() && NowS() >= nextStatus) { WriteHostStatus(h); nextStatus = NowS() + 0.5; }
         InterlockedExchange(&h->sh->heartbeat, (LONG)GetTickCount());
         std::vector<std::shared_ptr<Peer>> gone;
         bool changed = false;
@@ -879,14 +1015,15 @@ static void ServiceLoop() {
     }
 }
 
-bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std::wstring& err) {
+bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, const HostOptions& o, std::wstring& err) {
     std::lock_guard<std::mutex> g(gHostMx);
     if (gHost) { err = L"Already hosting."; return false; }
     if (!WsaInit()) { err = L"Windows networking (Winsock) is not available."; return false; }
     HostState* h = new HostState();
     h->notify = notify;
     h->set = s;
-    h->proxyOk = GetFileAttributesW(proxyDll.c_str()) != INVALID_FILE_ATTRIBUTES;
+    h->opt = o;
+    h->proxyOk = o.testSource || GetFileAttributesW(proxyDll.c_str()) != INVALID_FILE_ATTRIBUTES;
     h->audioState = s.sound ? 0 : 3;
     h->addresses = LocalAddresses();
 
@@ -900,6 +1037,7 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std
     h->sh->magic = REPAIN_NET_SHARED_MAGIC;
     h->sh->version = REPAIN_NET_SHARED_VERSION;
     h->sh->heartbeat = (LONG)GetTickCount();
+    h->sh->hideRealPads = o.hideHostPads ? 1 : 0;
 
     h->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a = {};
@@ -924,8 +1062,9 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, std
     h->serviceT = std::thread(ServiceLoop);
     h->captureT = std::thread(CaptureLoop);
     if (s.sound) h->audioT = std::thread(AudioLoop);
-    Log(L"netplay: hosting on TCP port %u (addresses %s), quality %d, sound %d, xinput proxy %s", (unsigned)s.port,
-        h->addresses.c_str(), s.quality, (int)s.sound, h->proxyOk ? L"present" : L"MISSING");
+    Log(L"netplay: hosting on TCP port %u (addresses %s), quality %d, sound %d, xinput proxy %s%s%s", (unsigned)s.port,
+        h->addresses.c_str(), s.quality, (int)s.sound, h->proxyOk ? L"present" : L"MISSING",
+        o.testSource ? L", TEST SOURCE" : L"", o.hideHostPads ? L", host controllers 2-4 hidden from the game" : L"");
     return true;
 }
 
@@ -955,6 +1094,7 @@ void StopHost() {
         peers.swap(h->peers);
     }
     for (auto& p : peers) ReapPeer(p);
+    if (!h->opt.statusFile.empty()) WriteHostStatus(h);  // "stopping": true, no players
     // the proxy stops using the block when the heartbeat is old: make it old now
     InterlockedExchange(&h->sh->heartbeat, (LONG)(GetTickCount() - 10 * REPAIN_NET_HEARTBEAT_MS));
     UnmapViewOfFile(h->sh);
@@ -1081,8 +1221,59 @@ struct JoinState {
     bool fullscreen = false;
     WINDOWPLACEMENT place = {sizeof(WINDOWPLACEMENT)};
     std::atomic<int> padIndex{-1};
+    JoinOptions opt;
+    // what this player received (the report file, for tests)
+    std::string state = "connecting", reason;
+    int slot = 0;
+    uint32_t frames = 0, frameErrors = 0, lastFrame = 0, audioChunks = 0, rumbleCount = 0;
+    double audioRms = 0;
+    uint16_t rumbleL = 0, rumbleR = 0;
+    // the picture: Direct3D 11 + shader chain, or GDI
+    Presenter* pres = nullptr;
+    bool effects = true;
+    std::string presenter = "gdi", presChain;  // for the report (under mu)
+    int presPasses = 0;
 };
 static JoinState* gJoin = nullptr;
+
+static void WriteJoinReport(JoinState* j) {
+    if (j->opt.reportFile.empty()) return;
+    std::string r;
+    {
+        std::lock_guard<std::mutex> lk(j->mu);
+        char b[1024];
+        snprintf(b, sizeof b,
+                 "{\"bot\":%d,\"state\":%s,\"reason\":%s,\"slot\":%d,\"controller\":%d,\"players\":%d,"
+                 "\"frames\":%u,\"frameErrors\":%u,\"lastFrame\":%u,\"audioChunks\":%u,\"audioRms\":%.1f,"
+                 "\"rumbleCount\":%u,\"rumbleL\":%u,\"rumbleR\":%u,\"pingMs\":%.1f,\"fps\":%.1f,\"mbps\":%.2f,"
+                 "\"presenter\":%s,\"passes\":%d,\"chain\":%s}\n",
+                 j->opt.bot, JsonStr(j->state).c_str(), JsonStr(j->reason).c_str(), j->slot, j->controller, j->players,
+                 j->frames, j->frameErrors, j->lastFrame, j->audioChunks, j->audioRms, j->rumbleCount, (unsigned)j->rumbleL,
+                 (unsigned)j->rumbleR, j->pingMs, j->fps, j->mbps, JsonStr(j->presenter).c_str(), j->presPasses,
+                 JsonStr(j->presChain).c_str());
+        r = b;
+    }
+    WriteFileAtomic(j->opt.reportFile, r);
+}
+
+static void SetJoinState(const char* state, const std::wstring& reason) {
+    std::lock_guard<std::mutex> lk(gJoin->mu);
+    gJoin->state = state;
+    gJoin->reason = U8(reason);
+}
+
+// A bot's pad (JoinOptions::bot): LX = bot id x 1000, LY = a counter (10 per second), RX = GetTickCount() & 0x7FFF
+// (the test reads the delay from it), RY = 0x5A5A, A pressed every other half second.
+static RepainNetPad BotPad(int bot) {
+    RepainNetPad p = {};
+    double t = NowS();
+    p.buttons = ((int)(t * 2) & 1) ? XINPUT_GAMEPAD_A : 0;
+    p.lx = (int16_t)(bot * 1000);
+    p.ly = (int16_t)((int)(t * 10) & 0x7FFF);
+    p.rx = (int16_t)(GetTickCount() & 0x7FFF);
+    p.ry = 0x5A5A;
+    return p;
+}
 
 static void SetJoinStatus(const std::wstring& s) {
     { std::lock_guard<std::mutex> lk(gJoin->mu); gJoin->status = s; }
@@ -1093,8 +1284,16 @@ static void SetJoinStatus(const std::wstring& s) {
 static RepainNetPad ReadLocalPad(bool focused) {
     JoinState* j = gJoin;
     RepainNetPad p = {};
+    if (j->opt.bot) return BotPad(j->opt.bot);
     XInputDll& xi = XI();
-    if (xi.getState) {
+    if (xi.getState && j->opt.pad >= 0) {  // one fixed controller (several join windows on one PC)
+        XINPUT_STATE st;
+        j->padIndex = j->opt.pad;
+        if (xi.getState((DWORD)j->opt.pad, &st) == ERROR_SUCCESS) {
+            memcpy(&p, &st.Gamepad, sizeof p);
+            return p;
+        }
+    } else if (xi.getState) {
         // polling empty XInput slots is slow: look for a controller only every second
         static double nextScan = 0;
         int idx = j->padIndex;
@@ -1173,13 +1372,16 @@ static void JoinNet() {
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* res = nullptr;
     SOCKET s = INVALID_SOCKET;
-    if (!wic) SetJoinStatus(L"Windows Imaging Component is not available.");
-    else if (getaddrinfo(host.c_str(), ps, &hints, &res) != 0 || !res)
+    if (!wic) { SetJoinStatus(L"Windows Imaging Component is not available."); SetJoinState("error", L"no WIC"); }
+    else if (getaddrinfo(host.c_str(), ps, &hints, &res) != 0 || !res) {
         SetJoinStatus(L"Cannot find the host \"" + j->address + L"\". Check the address.");
+        SetJoinState("error", L"address not found");
+    }
     else {
         s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         j->sock = s;
         if (!ConnectTimeout(s, res->ai_addr, (int)res->ai_addrlen, 10000, j->quit)) {
+            SetJoinState("error", L"cannot connect");
             if (!j->quit)
                 SetJoinStatus(L"Cannot connect to " + j->address + L":" + std::to_wstring(j->port) +
                               L". Is the host hosting, and is the port open (router forwarding, firewall)?");
@@ -1197,14 +1399,18 @@ static void JoinNet() {
         uint32_t hv = 0, slot = 0, reason = 0;
         if (!SendAll(s, hello, 8) || !RecvAll(s, reply, 16) || memcmp(reply, "RPNH", 4) != 0) {
             SetJoinStatus(L"The host did not answer as a REPAIN host (another REPAIN version?).");
+            SetJoinState("error", L"bad handshake");
         } else {
             memcpy(&hv, reply + 4, 4);
             memcpy(&slot, reply + 8, 4);
             memcpy(&reason, reply + 12, 4);
-            if (!slot)
+            if (!slot) {
                 SetJoinStatus(reason == 1 ? L"The game is full: 3 players joined already."
                                           : L"The host runs another REPAIN version: both must use the same release.");
-            else {
+                SetJoinState("refused", reason == 1 ? L"full" : reason == 2 ? L"version" : L"stopping");
+            } else {
+                { std::lock_guard<std::mutex> lk(j->mu); j->slot = (int)slot; }
+                SetJoinState("connected", L"");
                 j->connected = true;
                 SetJoinStatus(L"Connected. Waiting for the picture...");
                 std::thread input([s, j] {
@@ -1229,15 +1435,31 @@ static void JoinNet() {
                 });
                 std::vector<uint8_t> body, img;
                 uint8_t type;
-                double statT = NowS(), bytes = 0;
+                double statT = NowS(), bytes = 0, reportT = 0;
                 int frames = 0;
                 std::wstring bye;
                 while (!j->quit && RecvMsg(s, &type, body)) {
                     double t = NowS();
                     bytes += (double)body.size() + 5;
+                    if (t >= reportT) { WriteJoinReport(j); reportT = t + 0.5; }
                     if (type == MSG_FRAME && body.size() > 4) {
                         int w = 0, h = 0;
-                        if (!JpegDecode(wic, body.data() + 4, body.size() - 4, img, &w, &h)) continue;
+                        uint32_t num;
+                        memcpy(&num, body.data(), 4);
+                        bool decoded = JpegDecode(wic, body.data() + 4, body.size() - 4, img, &w, &h);
+                        {
+                            std::lock_guard<std::mutex> lk(j->mu);
+                            j->frames++;
+                            uint32_t seen = 0;
+                            // frames must arrive whole and in order (a slow link skips, never goes back);
+                            // a bot also checks the test picture's own number
+                            bool bad = !decoded || (j->lastFrame && num <= j->lastFrame) ||
+                                       (j->opt.bot && (!TestPictureNumber(img, w, h, &seen) || seen != num));
+                            if (bad) j->frameErrors++;
+                            j->lastFrame = num;
+                        }
+                        if (j->opt.slowMs > 0) Sleep((DWORD)j->opt.slowMs);
+                        if (!decoded) continue;
                         frames++;
                         std::lock_guard<std::mutex> lk(j->mu);
                         j->image.swap(img);
@@ -1249,11 +1471,26 @@ static void JoinNet() {
                         uint16_t ch;
                         memcpy(&rate, body.data(), 4);
                         memcpy(&ch, body.data() + 4, 2);
-                        if (ch >= 1 && ch <= 2 && rate >= 8000 && rate <= 192000)
-                            sound.Play((const int16_t*)(body.data() + 8), (body.size() - 8) / 2, rate, ch);
+                        size_t ns = (body.size() - 8) / 2;
+                        const int16_t* pcm = (const int16_t*)(body.data() + 8);
+                        if (j->opt.bot) {
+                            double sum = 0;
+                            for (size_t i = 0; i < ns; ++i) sum += (double)pcm[i] * pcm[i];
+                            std::lock_guard<std::mutex> lk(j->mu);
+                            j->audioRms = ns ? sqrt(sum / (double)ns) : 0;
+                        }
+                        { std::lock_guard<std::mutex> lk(j->mu); j->audioChunks++; }
+                        if (j->opt.sound && ch >= 1 && ch <= 2 && rate >= 8000 && rate <= 192000)
+                            sound.Play(pcm, ns, rate, ch);
                     } else if (type == MSG_RUMBLE && body.size() == 4) {
                         uint16_t m[2];
                         memcpy(m, body.data(), 4);
+                        {
+                            std::lock_guard<std::mutex> lk(j->mu);
+                            j->rumbleL = m[0];
+                            j->rumbleR = m[1];
+                            j->rumbleCount++;
+                        }
                         int idx = j->padIndex;
                         if (idx >= 0 && XI().setState) {
                             XINPUT_VIBRATION v = {m[0], m[1]};
@@ -1290,6 +1527,8 @@ static void JoinNet() {
                     XINPUT_VIBRATION v = {0, 0};
                     XI().setState((DWORD)j->padIndex.load(), &v);
                 }
+                if (!bye.empty()) SetJoinState("bye", bye);
+                else if (!j->quit) SetJoinState("lost", L"connection lost");
                 if (!j->quit)
                     SetJoinStatus(!bye.empty() ? bye : L"The connection to the host was lost.");
             }
@@ -1298,6 +1537,7 @@ static void JoinNet() {
     }
     sound.Close();
     Rel(wic);
+    WriteJoinReport(j);
     CoUninitialize();
 }
 
@@ -1329,17 +1569,91 @@ static LRESULT CALLBACK JoinWndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         RECT r;
         GetClientRect(h, &r);
         int cw = std::max(1L, r.right), ch = std::max(1L, r.bottom);
+        std::wstring line;
+        bool haveImage = false, showText;
+        std::vector<uint8_t> img;
+        int iw = 0, ih = 0;
+        {
+            std::lock_guard<std::mutex> lk(j->mu);
+            haveImage = !j->image.empty() && j->w > 0;
+            if (haveImage && j->pres) { img = j->image; iw = j->w; ih = j->h; }  // a copy: the network thread swaps it
+            wchar_t b[320];
+            if (j->connected && haveImage) {
+                std::wstring fx = !j->pres ? L"" : j->effects ? L"  |  F2 shaders: " + j->pres->ChainText() : L"  |  F2 shaders: off";
+                swprintf(b, 320, L" Controller %ls  |  %d players  |  ping %ls  |  %.0f FPS  |  %.1f Mbit/s%ls  |  F11 full screen, F1 hide ",
+                         j->controller ? std::to_wstring(j->controller).c_str() : L"?", j->players,
+                         j->pingMs >= 0 ? (std::to_wstring((int)(j->pingMs + 0.5)) + L" ms").c_str() : L"-", j->fps, j->mbps,
+                         fx.c_str());
+                line = b;
+            } else line = L" " + j->status + L" ";
+            showText = j->overlay || !haveImage || !j->connected;
+        }
+        HFONT f = CreateFontW(-MulDiv(15, GetDpiForWindow(h), 96), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        if (j->pres) {
+            // the text box: white text on a dark box, drawn by GDI into a small bitmap, blended by the presenter
+            std::vector<uint8_t> ovl;
+            int ow = 0, oh = 0;
+            if (showText) {
+                HDC mem = CreateCompatibleDC(dc);
+                HGDIOBJ of = SelectObject(mem, f);
+                RECT tr = {0, 0, cw - 20, 0};
+                DrawTextW(mem, line.c_str(), -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_CALCRECT);
+                ow = std::min((int)tr.right, cw - 20);
+                oh = std::min((int)tr.bottom, ch - 20);
+                if (ow > 0 && oh > 0) {
+                    BITMAPINFO bi = {};
+                    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+                    bi.bmiHeader.biWidth = ow;
+                    bi.bmiHeader.biHeight = -oh;
+                    bi.bmiHeader.biPlanes = 1;
+                    bi.bmiHeader.biBitCount = 32;
+                    void* bits = nullptr;
+                    HBITMAP dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+                    if (dib) {
+                        HGDIOBJ ob = SelectObject(mem, dib);
+                        RECT all = {0, 0, ow, oh};
+                        FillRect(mem, &all, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                        SetBkMode(mem, TRANSPARENT);
+                        SetTextColor(mem, RGB(255, 255, 255));
+                        DrawTextW(mem, line.c_str(), -1, &all, DT_LEFT | DT_TOP | DT_WORDBREAK);
+                        GdiFlush();
+                        ovl.resize((size_t)ow * oh * 4);
+                        const uint8_t* src = (const uint8_t*)bits;
+                        for (size_t i = 0; i < (size_t)ow * oh; ++i) {  // premultiplied: text opaque, box 60 %
+                            uint8_t v = std::max(src[i * 4], std::max(src[i * 4 + 1], src[i * 4 + 2]));
+                            ovl[i * 4] = ovl[i * 4 + 1] = ovl[i * 4 + 2] = v;
+                            ovl[i * 4 + 3] = std::max<uint8_t>(v, 153);
+                        }
+                        SelectObject(mem, ob);
+                        DeleteObject(dib);
+                    } else ow = oh = 0;
+                }
+                SelectObject(mem, of);
+                DeleteDC(mem);
+            }
+            if (j->pres->Draw(haveImage ? img.data() : nullptr, iw, ih, j->effects, ovl.empty() ? nullptr : ovl.data(), ow, oh)) {
+                DeleteObject(f);
+                EndPaint(h, &ps);
+                return 0;
+            }
+            Log(L"netplay join: Direct3D 11 drawing failed: back to GDI");
+            {
+                std::lock_guard<std::mutex> lk(j->mu);
+                delete j->pres;
+                j->pres = nullptr;
+                j->presenter = "gdi";
+                j->presPasses = 0;
+                j->presChain.clear();
+            }
+        }
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bb = CreateCompatibleBitmap(dc, cw, ch);
         HGDIOBJ old = SelectObject(mem, bb);
         FillRect(mem, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
-        std::wstring status, line;
-        bool haveImage = false;
         {
             std::lock_guard<std::mutex> lk(j->mu);
-            status = j->status;
             if (!j->image.empty() && j->w > 0) {
-                haveImage = true;
                 int dw = cw, dh = (int)((long long)cw * j->h / j->w);
                 if (dh > ch) { dh = ch; dw = (int)((long long)ch * j->w / j->h); }
                 BITMAPINFO bi = {};
@@ -1354,17 +1668,8 @@ static LRESULT CALLBACK JoinWndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 StretchDIBits(mem, (cw - dw) / 2, (ch - dh) / 2, dw, dh, 0, 0, j->w, j->h, j->image.data(), &bi,
                               DIB_RGB_COLORS, SRCCOPY);
             }
-            wchar_t b[256];
-            if (j->connected && haveImage) {
-                swprintf(b, 256, L" Controller %ls  |  %d players  |  ping %ls  |  %.0f FPS  |  %.1f Mbit/s  |  F11 full screen, F1 hide ",
-                         j->controller ? std::to_wstring(j->controller).c_str() : L"?", j->players,
-                         j->pingMs >= 0 ? (std::to_wstring((int)(j->pingMs + 0.5)) + L" ms").c_str() : L"-", j->fps, j->mbps);
-                line = b;
-            } else line = L" " + status + L" ";
         }
-        if (j->overlay || !haveImage || !j->connected) {
-            HFONT f = CreateFontW(-MulDiv(15, GetDpiForWindow(h), 96), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                                  CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        if (showText) {
             HGDIOBJ of = SelectObject(mem, f);
             SetBkMode(mem, OPAQUE);
             SetBkColor(mem, RGB(0, 0, 0));
@@ -1372,8 +1677,8 @@ static LRESULT CALLBACK JoinWndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             RECT tr = {10, 10, cw - 10, ch - 10};
             DrawTextW(mem, line.c_str(), -1, &tr, DT_LEFT | DT_TOP | DT_WORDBREAK);
             SelectObject(mem, of);
-            DeleteObject(f);
         }
+        DeleteObject(f);
         BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bb);
@@ -1381,16 +1686,29 @@ static LRESULT CALLBACK JoinWndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         EndPaint(h, &ps);
         return 0;
     }
+    case WM_SIZE:
+        if (j->pres) j->pres->Resize();
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
     case WM_ERASEBKGND: return 1;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
         if (wp == VK_F11 || (wp == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))) { ToggleFullscreen(h); return 0; }
         if (wp == VK_ESCAPE && j->fullscreen) { ToggleFullscreen(h); return 0; }
         if (wp == VK_F1) { j->overlay = !j->overlay; InvalidateRect(h, nullptr, FALSE); return 0; }
+        if (wp == VK_F2 && j->pres) {
+            j->effects = !j->effects;
+            Log(L"netplay join: shaders %s", j->effects ? L"on" : L"off");
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
         if (m == WM_SYSKEYDOWN && wp == VK_F4) break;
         if (m == WM_SYSKEYDOWN) return 0;  // Alt / F10 would open the menu and swallow the next key
         return 0;
     case WM_SYSCHAR: return 0;
+    case WM_TIMER:
+        if (wp == 1) { KillTimer(h, 1); PostMessageW(h, WM_CLOSE, 0, 0); }
+        return 0;
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
@@ -1415,8 +1733,26 @@ static void JoinUi() {
     RECT r = {0, 0, MulDiv(1280, dpi, 96), MulDiv(720, dpi, 96)};
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     std::wstring title = L"RE:PAIN multiplayer -- " + j->address;
-    j->hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
-                              CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    if (j->opt.bot) title += L" -- bot " + std::to_wstring(j->opt.bot);
+    else if (j->opt.pad >= 0) title += L" -- controller " + std::to_wstring(j->opt.pad + 1) + L" of this PC";
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = r.right - r.left, hh = r.bottom - r.top;
+    const RECT& pl = j->opt.place;
+    if (pl.right > pl.left && pl.bottom > pl.top) { x = pl.left; y = pl.top; w = pl.right - pl.left; hh = pl.bottom - pl.top; }
+    j->hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, x, y, w, hh, nullptr,
+                              nullptr, inst, nullptr);
+    if (j->opt.exitAfter > 0) SetTimer(j->hwnd, 1, (UINT)(j->opt.exitAfter * 1000.0), nullptr);
+    if (j->opt.shaders && j->hwnd) {
+        Presenter* p = new Presenter();
+        std::wstring plog;
+        if (p->Init(j->hwnd, j->opt.shaderDir, plog)) {
+            std::lock_guard<std::mutex> lk(j->mu);
+            j->pres = p;
+            j->presenter = "d3d11";
+            j->presPasses = p->Passes() - 1;
+            j->presChain = U8(p->ChainText());
+        } else delete p;
+        Log(L"netplay join: picture: %s", plog.empty() ? L"GDI" : plog.c_str());
+    }
     std::thread net(JoinNet);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -1427,11 +1763,16 @@ static void JoinUi() {
     j->connected = false;
     if (j->sock != INVALID_SOCKET) shutdown(j->sock, SD_BOTH);  // wakes recv / connect
     net.join();
+    {
+        std::lock_guard<std::mutex> lk(j->mu);
+        delete j->pres;
+        j->pres = nullptr;
+    }
     j->hwnd = nullptr;
     if (j->notify) PostMessageW(j->notify, WM_NET_JOIN_CLOSED, 0, 0);
 }
 
-bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, std::wstring& err) {
+bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, const JoinOptions& o, std::wstring& err) {
     if (gJoin && !gJoin->quit) { err = L"Already joined."; return false; }
     if (!WsaInit()) { err = L"Windows networking (Winsock) is not available."; return false; }
     if (gJoin) {
@@ -1443,8 +1784,9 @@ bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, std::wst
     gJoin->notify = notify;
     gJoin->address = address;
     gJoin->port = port;
+    gJoin->opt = o;
     gJoin->ui = std::thread(JoinUi);
-    Log(L"netplay: joining %s:%u", address.c_str(), (unsigned)port);
+    Log(L"netplay: joining %s:%u%s", address.c_str(), (unsigned)port, o.bot ? L" (bot)" : L"");
     return true;
 }
 
@@ -1461,7 +1803,7 @@ void CloseJoin() {
 // ---------------------------------------------------------------------------------------------------------------
 enum {
     IDC_HOST_PORT = 1001, IDC_QUALITY, IDC_SOUND, IDC_HOST_BTN, IDC_JOIN_ADDR, IDC_JOIN_PORT, IDC_JOIN_BTN,
-    IDC_CANCEL_BTN
+    IDC_CANCEL_BTN, IDC_SHADERS
 };
 
 struct DlgState {
@@ -1532,6 +1874,7 @@ static LRESULT CALLBACK DlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             }
             d->s->joinAddress = addr;
             d->s->joinPort = (uint16_t)p;
+            d->s->shaders = IsDlgButtonChecked(h, IDC_SHADERS) == BST_CHECKED;
             d->result = 2;
             d->done = true;
             return 0;
@@ -1633,6 +1976,8 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     HWND jp = add(L"EDIT", std::to_wstring(s.joinPort).c_str(), WS_TABSTOP | ES_NUMBER | WS_BORDER, L + 362, yy, 70, 24, IDC_JOIN_PORT);
     SendMessageW(jp, EM_SETLIMITTEXT, 5, 0);
     yy += 40;
+    HWND shd = add(L"BUTTON", L"Picture shaders (F2)", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy + 3, 190, 24, IDC_SHADERS);
+    SendMessageW(shd, BM_SETCHECK, s.shaders ? BST_CHECKED : BST_UNCHECKED, 0);
     add(L"BUTTON", L"Join", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130 - 140, yy, 130, 30, IDC_JOIN_BTN);
     add(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130, yy, 130, 30, IDC_CANCEL_BTN);
 
