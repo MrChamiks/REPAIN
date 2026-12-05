@@ -31,6 +31,7 @@ add_executable(REPAIN WIN32
     src/http.cpp
     src/netplay.cpp
     src/present.cpp
+    src/pspad.cpp
     res/launcher.rc)
 target_compile_definitions(REPAIN PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(REPAIN PRIVATE ${REPAIN_WARN})
@@ -38,7 +39,7 @@ if(NOT MSVC)
     target_link_options(REPAIN PRIVATE -municode)
 endif()
 target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 oleaut32 user32 gdi32 comdlg32 comctl32
-    ws2_32 windowscodecs winmm uuid d3d11 dxgi)
+    ws2_32 windowscodecs winmm uuid d3d11 dxgi hid setupapi)
 # the .rc embeds these: rebuild the resources when they change
 set_source_files_properties(res/launcher.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/background.png;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.manifest")
@@ -46,9 +47,10 @@ set_source_files_properties(res/launcher.rc PROPERTIES OBJECT_DEPENDS
 # xinput1_4.dll, the netplay controller proxy: goes to port\build760 next to PainRecomp.exe (work\make_release.py
 # packs it there). It forwards to System32\xinput1_4.dll and adds the remote players' controllers while the
 # launcher hosts a MULTIPLAYER game (src/netshared.h).
-add_library(xinput_proxy SHARED xinput_proxy/xinput_proxy.cpp xinput_proxy/xinput1_4.def)
+add_library(xinput_proxy SHARED xinput_proxy/xinput_proxy.cpp src/pspad.cpp xinput_proxy/xinput1_4.def)
 set_target_properties(xinput_proxy PROPERTIES OUTPUT_NAME xinput1_4 PREFIX "")
 target_compile_options(xinput_proxy PRIVATE ${REPAIN_WARN})
+target_link_libraries(xinput_proxy PRIVATE hid setupapi)
 
 # repain_nettest.exe: MULTIPLAYER tests and several players on one PC (test/nettest.cpp, launcher/README.md).
 add_executable(repain_nettest test/nettest.cpp)
@@ -64,3 +66,9 @@ endif()
 add_library(fake_xinput SHARED test/fake_xinput.cpp test/fake_xinput.def)
 set_target_properties(fake_xinput PROPERTIES OUTPUT_NAME fake_xinput1_4 PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test")
+
+# pspad_test.exe: tests for the PlayStation controller reader (test/pspad_test.cpp); "--live" on a PC with a
+# PS5 / PS4 controller shows what the game will see. Not shipped.
+add_executable(pspad_test test/pspad_test.cpp src/pspad.cpp)
+target_compile_options(pspad_test PRIVATE ${REPAIN_WARN})
+target_link_libraries(pspad_test PRIVATE hid setupapi)

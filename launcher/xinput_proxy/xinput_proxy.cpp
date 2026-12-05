@@ -12,11 +12,16 @@
 //   - with "hide the host's pads" (several players on one PC) the real controllers 1..3 are not shown to the game;
 //   - XInputSetState on such an index stores the rumble for the launcher to send to that player.
 // So nothing changes for a single player, and the game itself needs no change.
+//
+// PlayStation controllers (DualSense, DualShock 4; src/pspad.h) are read over HID and shown as XInput controllers
+// too, in single player as well: each takes the lowest index no real XInput controller uses (only index 0 while
+// "hide the host's pads" is on) and keeps it while it stays connected. Rumble reaches them.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xinput.h>
 
 #include "../src/netshared.h"
+#include "../src/pspad.h"
 
 typedef DWORD(WINAPI* GetStateFn)(DWORD, XINPUT_STATE*);
 typedef DWORD(WINAPI* SetStateFn)(DWORD, XINPUT_VIBRATION*);
@@ -62,7 +67,10 @@ static BOOL CALLBACK LoadReal(PINIT_ONCE, PVOID, PVOID*) {
     R.powerOff = (GenericIdxFn)GetProcAddress(R.dll, MAKEINTRESOURCEA(103));
     return TRUE;
 }
-static void Init() { InitOnceExecuteOnce(&gOnce, LoadReal, nullptr, nullptr); }
+static void Init() {
+    InitOnceExecuteOnce(&gOnce, LoadReal, nullptr, nullptr);
+    pspad::Start();
+}
 
 // ---- the shared block ----------------------------------------------------------------------------------------
 static RepainNetShared* gShared = nullptr;
@@ -96,10 +104,11 @@ static RepainNetShared* Shared() {
 // The slot shown at XInput index `idx`, or -1. Each active slot keeps the index it was given while it stays active
 // (a player leaving must not renumber the others in the middle of a game); a new slot takes the lowest free index
 // from 1 to 3 that no real controller uses. Writes every slot's index back to the block for the launcher.
+static int PsPlaceAt(DWORD idx);
 static int SlotForIndex(RepainNetShared* s, DWORD idx) {
     LONG given[REPAIN_NET_SLOTS];
     bool taken[XUSER_MAX_COUNT] = {true, false, false, false};  // index 0 is the host's
-    for (DWORD i = 1; i < XUSER_MAX_COUNT; ++i) taken[i] = gRealConnected[i] != 0;
+    for (DWORD i = 1; i < XUSER_MAX_COUNT; ++i) taken[i] = gRealConnected[i] != 0 || PsPlaceAt(i) >= 0;
     for (int k = 0; k < REPAIN_NET_SLOTS; ++k) {  // keep what each player already has
         LONG cur = s->slot[k].xinputIndex;
         given[k] = -1;
@@ -159,12 +168,52 @@ static bool RealHidden(DWORD idx) {
     return s && s->hideRealPads;
 }
 
+// ---- PlayStation controllers --------------------------------------------------------------------------------
+static LONG gPsIndex[pspad::kPlaces] = {-1, -1, -1, -1};  // the XInput index of each pspad place, -1 = none
+static DWORD gPsPacket = 0;
+
+// Gives each connected PlayStation controller an XInput index: it keeps the one it has while no real controller
+// takes it; a newcomer takes the lowest index that is free.
+static void AssignPs() {
+    bool hidden = RealHidden(1);
+    bool used[XUSER_MAX_COUNT];
+    for (int i = 0; i < XUSER_MAX_COUNT; i++) used[i] = gRealConnected[i] != 0;
+    bool present[pspad::kPlaces];
+    for (int p = 0; p < pspad::kPlaces; p++) {
+        present[p] = pspad::PlaceKind(p) != pspad::KIND_NONE;
+        LONG cur = gPsIndex[p];
+        if (present[p] && cur >= 0 && cur < XUSER_MAX_COUNT && !used[cur] && (!hidden || cur == 0)) used[cur] = true;
+        else gPsIndex[p] = -1;
+    }
+    for (int p = 0; p < pspad::kPlaces; p++) {
+        if (!present[p] || gPsIndex[p] >= 0) continue;
+        for (int i = 0; i < (hidden ? 1 : XUSER_MAX_COUNT); i++)
+            if (!used[i]) { gPsIndex[p] = i; used[i] = true; break; }
+    }
+}
+static int PsPlaceAt(DWORD idx) {
+    for (int p = 0; p < pspad::kPlaces; p++)
+        if (gPsIndex[p] == (LONG)idx) return p;
+    return -1;
+}
+
 static DWORD GetStateCommon(GetStateFn real, DWORD idx, XINPUT_STATE* st) {
     Init();
     if (!st) return ERROR_BAD_ARGUMENTS;
     DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : real ? real(idx, st) : ERROR_DEVICE_NOT_CONNECTED;
     if (idx < XUSER_MAX_COUNT) gRealConnected[idx] = (r == ERROR_SUCCESS);
     if (r == ERROR_SUCCESS || idx >= XUSER_MAX_COUNT) return r;
+    AssignPs();
+    int pp = PsPlaceAt(idx);
+    if (pp >= 0) {
+        XINPUT_GAMEPAD g;
+        if (pspad::Get(pp, &g)) {
+            ZeroMemory(st, sizeof(*st));
+            st->dwPacketNumber = ++gPsPacket;
+            st->Gamepad = g;
+            return ERROR_SUCCESS;
+        }
+    }
     if (gShared) gShared->proxySeen = (LONG)GetTickCount();
     RepainNetShared* s = nullptr;
     int k = RemoteSlot(idx, &s);
@@ -184,6 +233,11 @@ DWORD WINAPI XInputGetStateEx(DWORD idx, XINPUT_STATE* st) {
 DWORD WINAPI XInputSetState(DWORD idx, XINPUT_VIBRATION* v) {
     Init();
     if (idx < XUSER_MAX_COUNT && !gRealConnected[idx] && v) {
+        int pp = PsPlaceAt(idx);
+        if (pp >= 0) {
+            pspad::SetRumble(pp, v->wLeftMotorSpeed, v->wRightMotorSpeed);
+            return ERROR_SUCCESS;
+        }
         RepainNetShared* s = nullptr;
         int k = RemoteSlot(idx, &s);
         if (k >= 0) {
@@ -201,7 +255,7 @@ DWORD WINAPI XInputGetCapabilities(DWORD idx, DWORD flags, XINPUT_CAPABILITIES* 
     DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : R.getCaps ? R.getCaps(idx, flags, c) : ERROR_DEVICE_NOT_CONNECTED;
     if (r == ERROR_SUCCESS || !c || idx >= XUSER_MAX_COUNT || gRealConnected[idx]) return r;
     RepainNetShared* s = nullptr;
-    if (RemoteSlot(idx, &s) < 0) return r;
+    if (PsPlaceAt(idx) < 0 && RemoteSlot(idx, &s) < 0) return r;
     ZeroMemory(c, sizeof(*c));
     c->Type = XINPUT_DEVTYPE_GAMEPAD;
     c->SubType = XINPUT_DEVSUBTYPE_GAMEPAD;
@@ -219,7 +273,7 @@ DWORD WINAPI XInputGetBatteryInformation(DWORD idx, BYTE dev, XINPUT_BATTERY_INF
     DWORD r = RealHidden(idx) ? ERROR_DEVICE_NOT_CONNECTED : R.getBattery ? R.getBattery(idx, dev, b) : ERROR_DEVICE_NOT_CONNECTED;
     if (r == ERROR_SUCCESS || !b || idx >= XUSER_MAX_COUNT || gRealConnected[idx]) return r;
     RepainNetShared* s = nullptr;
-    if (RemoteSlot(idx, &s) < 0) return r;
+    if (PsPlaceAt(idx) < 0 && RemoteSlot(idx, &s) < 0) return r;
     b->BatteryType = BATTERY_TYPE_WIRED;
     b->BatteryLevel = BATTERY_LEVEL_FULL;
     return ERROR_SUCCESS;

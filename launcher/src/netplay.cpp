@@ -46,6 +46,7 @@
 #include "netplay.h"
 #include "netshared.h"
 #include "present.h"
+#include "pspad.h"
 
 #ifndef PW_RENDERFULLCONTENT
 #define PW_RENDERFULLCONTENT 0x00000002
@@ -1281,11 +1282,24 @@ static void SetJoinStatus(const std::wstring& s) {
     Log(L"netplay join: %s", s.c_str());
 }
 
+// The join window's controller: padIndex 0..3 = an XInput controller, 100 + n = PlayStation controller place n
+// (pspad.h), -1 = none (the keyboard).
+static const int kPsPadBase = 100;
+static void SetPadRumble(int idx, WORD left, WORD right) {
+    if (idx >= kPsPadBase) {
+        pspad::SetRumble(idx - kPsPadBase, left, right);
+    } else if (idx >= 0 && XI().setState) {
+        XINPUT_VIBRATION v = {left, right};
+        XI().setState((DWORD)idx, &v);
+    }
+}
+
 static RepainNetPad ReadLocalPad(bool focused) {
     JoinState* j = gJoin;
     RepainNetPad p = {};
     if (j->opt.bot) return BotPad(j->opt.bot);
     XInputDll& xi = XI();
+    pspad::Start();
     if (xi.getState && j->opt.pad >= 0) {  // one fixed controller (several join windows on one PC)
         XINPUT_STATE st;
         j->padIndex = j->opt.pad;
@@ -1298,7 +1312,12 @@ static RepainNetPad ReadLocalPad(bool focused) {
         static double nextScan = 0;
         int idx = j->padIndex;
         XINPUT_STATE st;
-        if (idx >= 0 && xi.getState((DWORD)idx, &st) == ERROR_SUCCESS) {
+        XINPUT_GAMEPAD g;
+        if (idx >= kPsPadBase && pspad::Get(idx - kPsPadBase, &g)) {
+            memcpy(&p, &g, sizeof p);
+            return p;
+        }
+        if (idx >= 0 && idx < kPsPadBase && xi.getState((DWORD)idx, &st) == ERROR_SUCCESS) {
             memcpy(&p, &st.Gamepad, sizeof p);
             return p;
         }
@@ -1309,6 +1328,12 @@ static RepainNetPad ReadLocalPad(bool focused) {
                 if (xi.getState(i, &st) == ERROR_SUCCESS) {
                     j->padIndex = (int)i;
                     memcpy(&p, &st.Gamepad, sizeof p);
+                    return p;
+                }
+            for (int k = 0; k < pspad::kPlaces; k++)  // a PS5 / PS4 controller (HID)
+                if (pspad::Get(k, &g)) {
+                    j->padIndex = kPsPadBase + k;
+                    memcpy(&p, &g, sizeof p);
                     return p;
                 }
         }
@@ -1491,11 +1516,7 @@ static void JoinNet() {
                             j->rumbleR = m[1];
                             j->rumbleCount++;
                         }
-                        int idx = j->padIndex;
-                        if (idx >= 0 && XI().setState) {
-                            XINPUT_VIBRATION v = {m[0], m[1]};
-                            XI().setState((DWORD)idx, &v);
-                        }
+                        SetPadRumble(j->padIndex, m[0], m[1]);
                     } else if (type == MSG_INFO && body.size() == 8) {
                         int32_t info[2];
                         memcpy(info, body.data(), 8);
@@ -1523,10 +1544,7 @@ static void JoinNet() {
                 j->connected = false;
                 shutdown(s, SD_BOTH);
                 input.join();
-                if (XI().setState && j->padIndex >= 0) {  // stop any rumble the game left on
-                    XINPUT_VIBRATION v = {0, 0};
-                    XI().setState((DWORD)j->padIndex.load(), &v);
-                }
+                SetPadRumble(j->padIndex, 0, 0);  // stop any rumble the game left on
                 if (!bye.empty()) SetJoinState("bye", bye);
                 else if (!j->quit) SetJoinState("lost", L"connection lost");
                 if (!j->quit)
