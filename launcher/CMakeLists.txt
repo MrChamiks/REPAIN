@@ -34,6 +34,7 @@ add_executable(REPAIN WIN32
     src/pspad.cpp
     src/p2p.cpp
     src/rendezvous.cpp
+    src/video.cpp
     third_party/kcp/ikcp.c
     res/launcher.rc)
 target_compile_definitions(REPAIN PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -42,7 +43,7 @@ if(NOT MSVC)
     target_link_options(REPAIN PRIVATE -municode)
 endif()
 target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 oleaut32 user32 gdi32 comdlg32 comctl32
-    ws2_32 windowscodecs winmm uuid d3d11 dxgi hid setupapi bcrypt iphlpapi)
+    ws2_32 windowscodecs winmm uuid d3d11 dxgi hid setupapi bcrypt iphlpapi mfplat mfuuid strmiids)
 # the .rc embeds these: rebuild the resources when they change
 set_source_files_properties(res/launcher.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/background.png;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.manifest")
@@ -81,3 +82,9 @@ target_link_libraries(pspad_test PRIVATE hid setupapi)
 add_executable(p2p_test test/p2p_test.cpp src/p2p.cpp src/rendezvous.cpp third_party/kcp/ikcp.c)
 target_compile_options(p2p_test PRIVATE ${REPAIN_WARN})
 target_link_libraries(p2p_test PRIVATE ws2_32 winhttp bcrypt iphlpapi)
+
+# video_test.exe: tests for the H.264 picture (test/video_test.cpp): colours, decoding (test/make_test_h264.py),
+# and this PC's encoder round trip. Not shipped.
+add_executable(video_test test/video_test.cpp src/video.cpp)
+target_compile_options(video_test PRIVATE ${REPAIN_WARN})
+target_link_libraries(video_test PRIVATE mfplat mfuuid ole32 oleaut32 strmiids)

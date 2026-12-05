@@ -1,10 +1,13 @@
 // netplay.cpp -- MULTIPLAYER: host and join (see netplay.h).
 //
-// Protocol (TCP, little-endian, Nagle off), version 2:
-//   client -> host   "RPNJ" u32 version
+// Protocol (a reliable stream: TCP with Nagle off, or KCP over UDP for join codes; little-endian), version 3:
+//   client -> host   "RPNJ" u32 version u32 capabilities (bit 0: can decode H.264)
 //   host -> client   "RPNH" u32 version u32 slot+1 (0 = refused) u32 reason (0 ok, 1 full, 2 other version)
 //   then messages:   u8 type, u32 length, payload
 //     host -> client   FRAME  u32 number, JPEG bytes          (only the newest: a slow link gets fewer frames)
+//                      VIDEO  u32 number, u8 flags (1 = key frame), u8 0, u16 width, u16 height, H.264 Annex B
+//                                                             (players who can decode it; each player has its own
+//                                                             encoder, which only gets the pictures that are sent)
 //                      AUDIO  u32 rate, u16 channels, u16 0, s16 PCM
 //                      RUMBLE u16 left, u16 right             (what the game asked for this player's controller)
 //                      INFO   i32 controller number (2..4, 0 = not yet), i32 players
@@ -12,6 +15,8 @@
 //                      PONG   u64 (the client's PING, echoed)
 //     client -> host   PAD    XINPUT_GAMEPAD (12 bytes), on change and at least every 100 ms
 //                      PING   u64 client time, every second
+//                      VIDEO_FAIL                              (this player's H.264 decoder failed: send JPEG)
+//                      KEY                                     (send a key frame: the decoder lost its place)
 // A host that hears nothing from a player for 6 s drops them; so does a player that gets nothing for 6 s.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -48,6 +53,7 @@
 #include "p2p.h"
 #include "present.h"
 #include "pspad.h"
+#include "video.h"
 
 #ifndef PW_RENDERFULLCONTENT
 #define PW_RENDERFULLCONTENT 0x00000002
@@ -58,10 +64,11 @@ namespace netplay {
 // ---------------------------------------------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------------------------------------------
-static const uint32_t kVersion = 2;
+static const uint32_t kVersion = 3;
+static const uint32_t kCapH264 = 1;
 enum : uint8_t {
-    MSG_FRAME = 1, MSG_AUDIO = 2, MSG_RUMBLE = 3, MSG_INFO = 4, MSG_BYE = 5, MSG_PONG = 6,
-    MSG_PAD = 0x10, MSG_PING = 0x11,
+    MSG_FRAME = 1, MSG_AUDIO = 2, MSG_RUMBLE = 3, MSG_INFO = 4, MSG_BYE = 5, MSG_PONG = 6, MSG_VIDEO = 7,
+    MSG_PAD = 0x10, MSG_PING = 0x11, MSG_VIDEO_FAIL = 0x12, MSG_KEY = 0x13,
 };
 static const uint32_t kMaxMsg = 8u << 20;
 static const int kSocketTimeoutMs = 6000;
@@ -284,6 +291,25 @@ static bool JpegEncode(IWICImagingFactory* f, const uint8_t* px, int w, int h, i
     return ok;
 }
 
+// BGRX -> BGRX of ow x oh (WIC Fant scaling: good for shrinking).
+static bool ScaleBgrx(IWICImagingFactory* f, const uint8_t* px, int w, int h, int stride, int ow, int oh,
+                      std::vector<uint8_t>& out) {
+    out.resize((size_t)ow * oh * 4);
+    if (ow == w && oh == h) {
+        for (int y = 0; y < h; y++) memcpy(&out[(size_t)y * ow * 4], px + (size_t)y * stride, (size_t)ow * 4);
+        return true;
+    }
+    IWICBitmap* bmp = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(f->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGR, stride, (UINT)(stride * h), (BYTE*)px, &bmp)) &&
+        SUCCEEDED(f->CreateBitmapScaler(&sc)) && SUCCEEDED(sc->Initialize(bmp, ow, oh, WICBitmapInterpolationModeFant)))
+        ok = SUCCEEDED(sc->CopyPixels(nullptr, (UINT)ow * 4, (UINT)out.size(), out.data()));
+    Rel(sc);
+    Rel(bmp);
+    return ok;
+}
+
 static bool JpegDecode(IWICImagingFactory* f, const uint8_t* data, size_t n, std::vector<uint8_t>& bgra, int* w, int* h) {
     IWICStream* st = nullptr;
     IWICBitmapDecoder* dec = nullptr;
@@ -384,7 +410,17 @@ void SaveSettings(const std::wstring& f, const Settings& s) {
     WritePrivateProfileStringW(sec, L"join_code", s.joinCode.c_str(), f.c_str());
 }
 
-// Picture height and JPEG quality per setting. At 30 FPS: about 4, 6 and 10 Mbit/s for each player.
+// H.264 (players who can decode it): picture height, frame rate and bitrate per setting.
+struct VideoParams { int height, fps, kbps; };
+static VideoParams H264Params(int q) {
+    switch (q) {
+    case QUALITY_LOW: return {720, 30, 3000};
+    case QUALITY_HIGH: return {1080, 60, 12000};
+    default: return {1080, 30, 6000};
+    }
+}
+
+// JPEG (players without H.264): picture height and quality per setting. At 30 FPS: about 4, 6 and 10 Mbit/s.
 static void QualityParams(int q, int* height, float* jpegQ) {
     switch (q) {
     case QUALITY_LOW: *height = 480; *jpegQ = 0.50f; break;
@@ -398,6 +434,14 @@ static void QualityParams(int q, int* height, float* jpegQ) {
 // ---------------------------------------------------------------------------------------------------------------
 typedef std::shared_ptr<const std::vector<uint8_t>> MsgPtr;
 
+// A captured picture for the H.264 players: NV12 at the size to send.
+struct RawFrame {
+    int w = 0, h = 0, fps = 30;
+    uint32_t number = 0;
+    double time = 0;
+    std::vector<uint8_t> nv12;
+};
+
 struct Peer {
     std::unique_ptr<p2p::Stream> s;
     int slot = -1;
@@ -406,8 +450,15 @@ struct Peer {
     std::condition_variable cv;
     std::deque<std::vector<uint8_t>> ctrl;   // small control messages, always sent
     std::deque<MsgPtr> audio;                // sound, dropped from the front past ~250 ms
-    MsgPtr frame;                            // the newest picture
+    MsgPtr frame;                            // the newest picture (JPEG)
     uint32_t frameNum = 0, sentNum = 0;
+    // H.264: the newest raw picture; the writer thread encodes only the pictures it sends
+    std::atomic<bool> h264{false};
+    std::shared_ptr<const struct RawFrame> raw;
+    uint32_t rawNum = 0, rawSent = 0;
+    std::atomic<bool> keyWanted{true};
+    std::wstring codec = L"JPEG";            // for the status (under mu)
+    int kbps = 0;
     std::atomic<bool> dead{false};
     long lastIndex = -2, lastRumbleSeq = 0;
     std::thread reader, writer;
@@ -420,6 +471,7 @@ struct HostState {
     std::unique_ptr<p2p::OnlineHost> online;   // join code (Settings::online), null when not used
     std::thread onlineT;
     std::wstring onlineCode, onlineError;
+    bool h264Allowed = true;   // REPAIN_NET_JPEG=1: JPEG for everyone (tests, a PC whose encoder misbehaves)
     std::atomic<bool> stop{false};
     HWND notify = nullptr;
     Settings set;
@@ -479,32 +531,123 @@ static void PeerReader(std::shared_ptr<Peer> p) {
             SlotWritePad(h->sh->slot[p->slot], pad);
         } else if (type == MSG_PING && body.size() == 8) {
             PushCtrl(*p, MakeMsg(MSG_PONG, body.data(), 8));
+        } else if (type == MSG_VIDEO_FAIL) {
+            if (p->h264.exchange(false)) Log(L"netplay: %s cannot decode the H.264 picture: JPEG for them", W(p->addr).c_str());
+            p->cv.notify_one();
+        } else if (type == MSG_KEY) {
+            p->keyWanted = true;
         }
     }
     p->dead = true;
     p->cv.notify_all();
 }
 
+// Encodes and sends one H.264 picture. Creates the encoder on the first picture (and again when the size
+// changes); adapts the bitrate to the link: many pictures skipped (the link or this PC cannot keep up) -> lower,
+// none skipped for a while -> back up towards the setting. False when the stream broke.
+struct PeerVideo {
+    std::unique_ptr<video::Encoder> enc;
+    int w = 0, h = 0, fps = 0, target = 0, kbps = 0;
+    bool triedSoftware = false;
+    uint32_t lastNum = 0;
+    int sent = 0, skipped = 0;
+    double windowT = 0;
+    std::vector<uint8_t> out;
+};
+static bool SendVideo(HostState* h, Peer& p, PeerVideo& v, const RawFrame& f, bool& ok) {
+    if (!v.enc || f.w != v.w || f.h != v.h || f.fps != v.fps) {
+        VideoParams vp = H264Params(h->set.quality);
+        v.target = vp.kbps;
+        if (!v.kbps || f.w != v.w || f.h != v.h) v.kbps = vp.kbps;
+        std::wstring err;
+        v.enc = video::CreateEncoder(f.w, f.h, f.fps, v.kbps, !v.triedSoftware, &err);
+        v.w = f.w; v.h = f.h; v.fps = f.fps;
+        if (!v.enc) {
+            Log(L"netplay: no H.264 encoder (%s): JPEG for %s", err.c_str(), W(p.addr).c_str());
+            p.h264 = false;
+            return false;
+        }
+        Log(L"netplay: H.264 for %s: %s, %dx%d %d FPS %d kbit/s", W(p.addr).c_str(), v.enc->Name().c_str(), f.w, f.h,
+            f.fps, v.kbps);
+        { std::lock_guard<std::mutex> lk(p.mu); p.codec = L"H.264 " + v.enc->Name(); p.kbps = v.kbps; }
+        p.keyWanted = true;
+        v.windowT = NowS();
+    }
+    if (v.lastNum && f.number > v.lastNum + 1) v.skipped += (int)(f.number - v.lastNum - 1);
+    v.lastNum = f.number;
+    bool key = false;
+    bool force = p.keyWanted.exchange(false);
+    if (!v.enc->Encode(f.nv12.data(), (int64_t)(f.time * 1e7), force, v.out, &key)) {
+        // a hardware encoder that fails: once more with the software one, then JPEG
+        Log(L"netplay: the H.264 encoder failed (%s)%s", v.enc->Name().c_str(),
+            v.triedSoftware ? L": JPEG from now on" : L": trying the software encoder");
+        v.enc.reset();
+        if (v.triedSoftware) p.h264 = false;
+        v.triedSoftware = true;
+        p.keyWanted = true;
+        return false;
+    }
+    if (v.out.empty()) return false;   // the encoder keeps it for later (should not happen at low latency)
+    uint8_t hdr[10];
+    memcpy(hdr, &f.number, 4);
+    hdr[4] = key ? 1 : 0;
+    hdr[5] = 0;
+    uint16_t w16 = (uint16_t)f.w, h16 = (uint16_t)f.h;
+    memcpy(hdr + 6, &w16, 2);
+    memcpy(hdr + 8, &h16, 2);
+    std::vector<uint8_t> m = MakeMsg(MSG_VIDEO, hdr, 10, v.out.data(), (uint32_t)v.out.size());
+    ok = SendAll(p.s.get(), m.data(), m.size());
+    v.sent++;
+    double t = NowS();
+    if (t - v.windowT >= 2.0) {
+        int total = v.sent + v.skipped;
+        int old = v.kbps;
+        if (total > 0 && v.skipped * 100 > total * 15) v.kbps = std::max(800, v.kbps * 3 / 4);
+        else if (v.skipped == 0 && v.kbps < v.target) v.kbps = std::min(v.target, v.kbps * 11 / 10 + 100);
+        if (v.kbps != old) {
+            v.enc->SetBitrate(v.kbps);
+            std::lock_guard<std::mutex> lk(p.mu);
+            p.kbps = v.kbps;
+        }
+        v.sent = v.skipped = 0;
+        v.windowT = t;
+    }
+    return true;
+}
+
 static void PeerWriter(std::shared_ptr<Peer> p) {
     HostState* h = gHost;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // Media Foundation (the H.264 encoder)
+    PeerVideo vid;
     for (;;) {
         std::vector<std::vector<uint8_t>> ctrl;
         std::vector<MsgPtr> audio;
         MsgPtr frame;
+        std::shared_ptr<const RawFrame> raw;
         uint32_t num = 0;
         {
             std::unique_lock<std::mutex> lk(p->mu);
             p->cv.wait_for(lk, std::chrono::milliseconds(250), [&] {
-                return p->dead || !p->ctrl.empty() || !p->audio.empty() || p->frameNum != p->sentNum;
+                return p->dead || !p->ctrl.empty() || !p->audio.empty() ||
+                       (p->h264 ? p->rawNum != p->rawSent : p->frameNum != p->sentNum);
             });
             if (p->dead) break;
             while (!p->ctrl.empty()) { ctrl.push_back(std::move(p->ctrl.front())); p->ctrl.pop_front(); }
             while (!p->audio.empty()) { audio.push_back(p->audio.front()); p->audio.pop_front(); }
-            if (p->frameNum != p->sentNum) { frame = p->frame; num = p->frameNum; }
+            if (p->h264) {
+                if (p->rawNum != p->rawSent) { raw = p->raw; p->rawSent = p->rawNum; }
+            } else if (p->frameNum != p->sentNum) {
+                frame = p->frame;
+                num = p->frameNum;
+            }
         }
         bool ok = true;
         for (auto& m : ctrl) ok = ok && SendAll(p->s.get(), m.data(), m.size());
         for (auto& m : audio) ok = ok && SendAll(p->s.get(), m->data(), m->size());
+        if (ok && raw) {
+            SendVideo(h, *p, vid, *raw, ok);
+            if (!p->h264) { std::lock_guard<std::mutex> lk(p->mu); p->codec = L"JPEG"; }
+        }
         if (ok && frame) { ok = SendAll(p->s.get(), frame->data(), frame->size()); p->sentNum = num; }
         if (!ok) break;
         if (h->stop) {
@@ -512,6 +655,8 @@ static void PeerWriter(std::shared_ptr<Peer> p) {
             if (p->ctrl.empty()) break;  // the BYE went out
         }
     }
+    vid.enc.reset();
+    CoUninitialize();
     p->dead = true;
     p->cv.notify_all();
 }
@@ -540,6 +685,8 @@ static void Handshake(HostState* h, std::shared_ptr<p2p::Stream> sp, std::string
     }
     uint32_t ver;
     memcpy(&ver, hello + 4, 4);
+    uint32_t caps = 0;
+    if (ver >= 3 && !RecvAll(s, &caps, 4)) return;
     std::shared_ptr<Peer> p;
     uint32_t reason = 0;
     {
@@ -555,6 +702,7 @@ static void Handshake(HostState* h, std::shared_ptr<p2p::Stream> sp, std::string
             else {
                 p = std::make_shared<Peer>();
                 p->slot = slot;
+                p->h264 = (caps & kCapH264) && h->h264Allowed;
                 p->addr = addr;
                 RepainNetSlot& sl = h->sh->slot[slot];
                 SlotWritePad(sl, RepainNetPad{});
@@ -587,7 +735,7 @@ static void Handshake(HostState* h, std::shared_ptr<p2p::Stream> sp, std::string
         return;
     }
     h->joinsEver++;
-    Log(L"netplay: %s joined (slot %d)", W(addr).c_str(), p->slot + 1);
+    Log(L"netplay: %s joined (slot %d), picture %s", W(addr).c_str(), p->slot + 1, p->h264 ? L"H.264" : L"JPEG");
     p->reader = std::thread(PeerReader, p);
     p->writer = std::thread(PeerWriter, p);
     Notify(h);
@@ -663,6 +811,29 @@ static size_t PeerCount(HostState* h) {
     return h->peers.size();
 }
 
+// What the players need now: JPEG pictures, raw pictures for H.264, or both.
+static void PeerNeeds(HostState* h, bool* jpeg, bool* h264) {
+    std::lock_guard<std::mutex> lk(h->mu);
+    *jpeg = *h264 = false;
+    for (auto& p : h->peers) (p->h264 ? *h264 : *jpeg) = true;
+}
+static void GiveRaw(HostState* h, std::shared_ptr<const RawFrame> f) {
+    std::lock_guard<std::mutex> lk(h->mu);
+    for (auto& p : h->peers) {
+        if (!p->h264) continue;
+        { std::lock_guard<std::mutex> pl(p->mu); p->raw = f; p->rawNum = f->number; }
+        p->cv.notify_one();
+    }
+}
+static void GiveJpeg(HostState* h, MsgPtr m, uint32_t number) {
+    std::lock_guard<std::mutex> lk(h->mu);
+    for (auto& p : h->peers) {
+        if (p->h264) continue;
+        { std::lock_guard<std::mutex> pl(p->mu); p->frame = m; p->frameNum = number; }
+        p->cv.notify_one();
+    }
+}
+
 static void CaptureLoop() {
     HostState* h = gHost;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -683,21 +854,29 @@ static void CaptureLoop() {
     std::vector<uint8_t> jpeg;
     std::vector<uint8_t> testPx;
     if (h->opt.testSource) h->haveWindow = true;
+    VideoParams vp = H264Params(h->set.quality);
+    double lastJpeg = 0;
+    std::vector<uint8_t> scaled;
     while (!h->stop && h->opt.testSource) {  // tests: no game, a numbered picture at 30 FPS
         double t = NowS();
         if (!wic || PeerCount(h) == 0) { Sleep(20); next = NowS(); continue; }
         if (t < next) { Sleep((DWORD)std::max(1.0, (next - t) * 1000.0)); continue; }
         next = std::max(next + 1.0 / fps, t - 0.1);
+        bool wantJpeg, wantRaw;
+        PeerNeeds(h, &wantJpeg, &wantRaw);
         uint32_t n = number + 1;
         TestPicture(n, testPx);
-        if (!JpegEncode(wic, testPx.data(), kTestW, kTestH, kTestW * 4, kTestW, kTestH, q, jpeg)) { Sleep(100); continue; }
-        number = n;
-        MsgPtr m = std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &number, 4, jpeg.data(), (uint32_t)jpeg.size()));
-        std::lock_guard<std::mutex> lk(h->mu);
-        for (auto& p : h->peers) {
-            { std::lock_guard<std::mutex> pl(p->mu); p->frame = m; p->frameNum = number; }
-            p->cv.notify_one();
+        if (wantJpeg) {
+            if (!JpegEncode(wic, testPx.data(), kTestW, kTestH, kTestW * 4, kTestW, kTestH, q, jpeg)) { Sleep(100); continue; }
+            GiveJpeg(h, std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &n, 4, jpeg.data(), (uint32_t)jpeg.size())), n);
         }
+        if (wantRaw) {
+            auto f = std::make_shared<RawFrame>();
+            f->w = kTestW; f->h = kTestH; f->fps = 30; f->number = n; f->time = t;
+            video::BgrxToNv12(testPx.data(), kTestW, kTestH, kTestW * 4, f->nv12);
+            GiveRaw(h, f);
+        }
+        number = n;
         h->framesSent++;
     }
     while (!h->stop && !h->opt.testSource) {
@@ -713,7 +892,10 @@ static void CaptureLoop() {
         }
         if (!game || !wic || PeerCount(h) == 0) { Sleep(50); next = NowS(); continue; }
         if (t < next) { Sleep((DWORD)std::max(1.0, (next - t) * 1000.0)); continue; }
-        next = std::max(next + 1.0 / fps, t - 0.1);
+        bool wantJpeg, wantRaw;
+        PeerNeeds(h, &wantJpeg, &wantRaw);
+        double fpsNow = wantRaw ? (double)vp.fps : fps;   // H.264 players may get 60 FPS; JPEG stays at 30
+        next = std::max(next + 1.0 / fpsNow, t - 0.1);
 
         RECT r;
         if (IsIconic(game) || !GetClientRect(game, &r) || r.right < 16 || r.bottom < 16) { Sleep(50); continue; }
@@ -734,21 +916,34 @@ static void CaptureLoop() {
         }
         if (!PrintWindow(game, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) continue;
         GdiFlush();
-        int oh = std::min(targetH, dh) & ~1;
-        int ow = (int)((long long)dw * oh / dh) & ~1;
-        if (ow < 16 || oh < 16) continue;
         uint32_t n = number + 1;
-        if (!JpegEncode(wic, (const uint8_t*)bits, dw, dh, dw * 4, ow, oh, q, jpeg)) continue;
-        number = n;
-        MsgPtr m = std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &number, 4, jpeg.data(), (uint32_t)jpeg.size()));
-        bytes += (double)m->size();
-        {
-            std::lock_guard<std::mutex> lk(h->mu);
-            for (auto& p : h->peers) {
-                { std::lock_guard<std::mutex> pl(p->mu); p->frame = m; p->frameNum = number; }
-                p->cv.notify_one();
+        bool any = false;
+        if (wantJpeg && t - lastJpeg >= 1.0 / fps - 0.004) {
+            int oh = std::min(targetH, dh) & ~1;
+            int ow = (int)((long long)dw * oh / dh) & ~1;
+            if (ow >= 16 && oh >= 16 && JpegEncode(wic, (const uint8_t*)bits, dw, dh, dw * 4, ow, oh, q, jpeg)) {
+                MsgPtr m = std::make_shared<const std::vector<uint8_t>>(MakeMsg(MSG_FRAME, &n, 4, jpeg.data(), (uint32_t)jpeg.size()));
+                bytes += (double)m->size();
+                GiveJpeg(h, m, n);
+                lastJpeg = t;
+                any = true;
             }
         }
+        if (wantRaw) {
+            // the size to send: the setting's height (never larger than the window), width by the aspect, both
+            // multiples of 8 (what every encoder takes)
+            int oh = std::min(vp.height, dh) & ~7;
+            int ow = (int)((long long)dw * oh / dh) & ~7;
+            if (ow >= 64 && oh >= 64 && ScaleBgrx(wic, (const uint8_t*)bits, dw, dh, dw * 4, ow, oh, scaled)) {
+                auto f = std::make_shared<RawFrame>();
+                f->w = ow; f->h = oh; f->fps = vp.fps; f->number = n; f->time = t;
+                video::BgrxToNv12(scaled.data(), ow, oh, ow * 4, f->nv12);
+                GiveRaw(h, f);
+                any = true;
+            }
+        }
+        if (!any) continue;
+        number = n;
         h->framesSent++;
         if (t - statT >= 5.0) {
             h->mbps = bytes * 8.0 / (t - statT) / 1e6;
@@ -987,6 +1182,7 @@ static void WriteHostStatus(HostState* h) {
             first = false;
             j += "{\"slot\":" + std::to_string(p->slot + 1) + ",\"address\":" + JsonStr(p->addr) +
                  ",\"controller\":" + std::to_string(p->lastIndex >= 0 ? p->lastIndex + 1 : 0) +
+                 ",\"codec\":" + JsonStr(p->h264 ? "h264" : "jpeg") + ",\"kbps\":" + std::to_string(p->kbps) +
                  ",\"dead\":" + (p->dead ? "true" : "false") + "}";
         }
     }
@@ -1060,6 +1256,10 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, con
     h->proxyOk = o.testSource || GetFileAttributesW(proxyDll.c_str()) != INVALID_FILE_ATTRIBUTES;
     h->audioState = s.sound ? 0 : 3;
     h->addresses = LocalAddresses();
+    {
+        char v[8];
+        if (GetEnvironmentVariableA("REPAIN_NET_JPEG", v, sizeof v) && v[0] == '1') h->h264Allowed = false;
+    }
 
     h->map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(RepainNetShared),
                                 REPAIN_NET_SHARED_NAME);
@@ -1183,9 +1383,15 @@ std::wstring HostStatus() {
             s += ctl[i] ? std::to_wstring(ctl[i]) : std::wstring(L"?");
         }
         s += L")";
-        wchar_t b[48];
-        swprintf(b, 48, L", %.1f Mbit/s each", h->mbps.load());
-        if (h->mbps > 0) s += b;
+        int h264 = 0, kb = 0;
+        {
+            std::lock_guard<std::mutex> lk(h->mu);
+            for (auto& p : h->peers) if (p->h264) { h264++; kb = std::max(kb, p->kbps); }
+        }
+        wchar_t b[96];
+        if (h264 && kb) swprintf(b, 96, L", H.264 up to %.1f Mbit/s each", kb / 1000.0);
+        else swprintf(b, 96, L", %.1f Mbit/s each", h->mbps.load());
+        if (h264 || h->mbps > 0) s += b;
     }
     if (!h->proxyOk) s += L". xinput1_4.dll is missing in port\\build760: their controllers do not work";
     else if (!h->haveWindow) s += L". Waiting for the game window";
@@ -1291,6 +1497,7 @@ struct JoinState {
     Presenter* pres = nullptr;
     bool effects = true;
     std::string presenter = "gdi", presChain;  // for the report (under mu)
+    std::string codec;                          // "h264" / "jpeg": the last picture's
     int presPasses = 0;
 };
 static JoinState* gJoin = nullptr;
@@ -1305,11 +1512,11 @@ static void WriteJoinReport(JoinState* j) {
                  "{\"bot\":%d,\"state\":%s,\"reason\":%s,\"slot\":%d,\"controller\":%d,\"players\":%d,"
                  "\"frames\":%u,\"frameErrors\":%u,\"lastFrame\":%u,\"audioChunks\":%u,\"audioRms\":%.1f,"
                  "\"rumbleCount\":%u,\"rumbleL\":%u,\"rumbleR\":%u,\"pingMs\":%.1f,\"fps\":%.1f,\"mbps\":%.2f,"
-                 "\"presenter\":%s,\"passes\":%d,\"chain\":%s}\n",
+                 "\"presenter\":%s,\"passes\":%d,\"chain\":%s,\"codec\":%s}\n",
                  j->opt.bot, JsonStr(j->state).c_str(), JsonStr(j->reason).c_str(), j->slot, j->controller, j->players,
                  j->frames, j->frameErrors, j->lastFrame, j->audioChunks, j->audioRms, j->rumbleCount, (unsigned)j->rumbleL,
                  (unsigned)j->rumbleR, j->pingMs, j->fps, j->mbps, JsonStr(j->presenter).c_str(), j->presPasses,
-                 JsonStr(j->presChain).c_str());
+                 JsonStr(j->presChain).c_str(), JsonStr(j->codec).c_str());
         r = b;
     }
     WriteFileAtomic(j->opt.reportFile, r);
@@ -1491,12 +1698,21 @@ static void JoinNet() {
     if (stream) {
         p2p::Stream* s = stream.get();
         j->stream = s;
-        char hello[8];
+        // H.264 when this PC has a decoder (REPAIN_NET_JPEG=1: JPEG, for tests)
+        std::wstring derr;
+        std::unique_ptr<video::Decoder> dec;
+        {
+            char v[8];
+            if (!(GetEnvironmentVariableA("REPAIN_NET_JPEG", v, sizeof v) && v[0] == '1')) dec = video::CreateDecoder(&derr);
+        }
+        uint32_t caps = dec ? kCapH264 : 0;
+        char hello[12];
         memcpy(hello, "RPNJ", 4);
         memcpy(hello + 4, &kVersion, 4);
+        memcpy(hello + 8, &caps, 4);
         char reply[16];
         uint32_t hv = 0, slot = 0, reason = 0;
-        if (!SendAll(s, hello, 8) || !RecvAll(s, reply, 16) || memcmp(reply, "RPNH", 4) != 0) {
+        if (!SendAll(s, hello, 12) || !RecvAll(s, reply, 16) || memcmp(reply, "RPNH", 4) != 0) {
             SetJoinStatus(L"The host did not answer as a REPAIN host (another REPAIN version?).");
             SetJoinState("error", L"bad handshake");
         } else {
@@ -1534,6 +1750,8 @@ static void JoinNet() {
                 });
                 std::vector<uint8_t> body, img;
                 uint8_t type;
+                int decodeFails = 0;
+                double lastKeyAsk = 0, lastPicture = NowS();
                 double statT = NowS(), bytes = 0, reportT = 0;
                 int frames = 0;
                 std::wstring bye;
@@ -1541,7 +1759,46 @@ static void JoinNet() {
                     double t = NowS();
                     bytes += (double)body.size() + 5;
                     if (t >= reportT) { WriteJoinReport(j); reportT = t + 0.5; }
-                    if (type == MSG_FRAME && body.size() > 4) {
+                    if (type == MSG_VIDEO && body.size() > 10) {
+                        uint32_t num;
+                        memcpy(&num, body.data(), 4);
+                        int w = 0, h = 0;
+                        bool failed = false, decoded = false;
+                        if (dec) decoded = dec->Decode(body.data() + 10, body.size() - 10, img, &w, &h, &failed);
+                        if (failed) {
+                            // a decoder that keeps failing: ask for JPEG (once); else ask for a key frame
+                            if (++decodeFails >= 3 && dec) {
+                                Log(L"netplay join: the H.264 decoder failed, asking for JPEG");
+                                dec.reset();
+                                SendMsg(s, MSG_VIDEO_FAIL, nullptr, 0);
+                            } else {
+                                SendMsg(s, MSG_KEY, nullptr, 0);
+                            }
+                        } else if (!decoded && t - lastKeyAsk > 1.0 && t - lastPicture > 1.0) {
+                            SendMsg(s, MSG_KEY, nullptr, 0);   // nothing comes out: start again from a key frame
+                            lastKeyAsk = t;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(j->mu);
+                            j->frames++;
+                            j->codec = "h264";
+                            uint32_t seen = 0;
+                            bool bad = failed || (j->lastFrame && num <= j->lastFrame) ||
+                                       (decoded && j->opt.bot && (!TestPictureNumber(img, w, h, &seen) || seen != num));
+                            if (bad) j->frameErrors++;
+                            j->lastFrame = num;
+                        }
+                        if (j->opt.slowMs > 0) Sleep((DWORD)j->opt.slowMs);
+                        if (!decoded) continue;
+                        lastPicture = t;
+                        decodeFails = 0;
+                        frames++;
+                        std::lock_guard<std::mutex> lk(j->mu);
+                        j->image.swap(img);
+                        j->w = w;
+                        j->h = h;
+                        InvalidateRect(j->hwnd, nullptr, FALSE);
+                    } else if (type == MSG_FRAME && body.size() > 4) {
                         int w = 0, h = 0;
                         uint32_t num;
                         memcpy(&num, body.data(), 4);
@@ -1549,6 +1806,7 @@ static void JoinNet() {
                         {
                             std::lock_guard<std::mutex> lk(j->mu);
                             j->frames++;
+                            j->codec = "jpeg";
                             uint32_t seen = 0;
                             // frames must arrive whole and in order (a slow link skips, never goes back);
                             // a bot also checks the test picture's own number
@@ -2070,9 +2328,9 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     SendMessageW(port, EM_SETLIMITTEXT, 5, 0);
     add(L"STATIC", L"Picture:", 0, L + 140, yy + 3, 60, 22, -1);
     HWND q = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, L + 200, yy - 1, 280, 200, IDC_QUALITY);
-    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Low: 480p, about 4 Mbit/s per friend");
-    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Normal: 540p, about 6 Mbit/s per friend");
-    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"High: 720p, about 10 Mbit/s per friend");
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Low: 720p, about 3 Mbit/s per friend");
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"Normal: 1080p, about 6 Mbit/s per friend");
+    SendMessageW(q, CB_ADDSTRING, 0, (LPARAM)L"High: 1080p 60 FPS, about 12 Mbit/s per friend");
     SendMessageW(q, CB_SETCURSEL, (WPARAM)s.quality, 0);
     yy += 34;
     HWND snd = add(L"BUTTON", L"Send the game sound to the friends", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy, 300, 24, IDC_SOUND);
