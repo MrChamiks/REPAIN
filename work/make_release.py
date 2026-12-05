@@ -32,8 +32,11 @@ LAUNCHER_INI = os.path.join(ROOT, 'launcher', 'launcher.ini')
 XINPUT_PROXY = os.path.join(ROOT, 'launcher', 'build', 'xinput1_4.dll')
 # MULTIPLAYER on one PC / tests (tools\repain_nettest.exe local|auto|pads) and the join window's picture shaders
 NETTEST_EXE = os.path.join(ROOT, 'launcher', 'build', 'repain_nettest.exe')
+# checks a player can run: a PS5 / PS4 controller (pspad_test --live), the join-code connection between two PCs
+# (p2p_test --host / --join), this PC's H.264 encoder and decoder (video_test)
+CHECK_EXES = [os.path.join(ROOT, 'launcher', 'build', n) for n in ('pspad_test.exe', 'p2p_test.exe', 'video_test.exe')]
 SHADERS_DIR = os.path.join(ROOT, 'launcher', 'shaders')
-for f in (LAUNCHER_EXE, LAUNCHER_INI, XINPUT_PROXY, NETTEST_EXE, os.path.join(SHADERS_DIR, 'chain.txt')):
+for f in (LAUNCHER_EXE, LAUNCHER_INI, XINPUT_PROXY, NETTEST_EXE, *CHECK_EXES, os.path.join(SHADERS_DIR, 'chain.txt')):
     if not os.path.isfile(f):
         sys.exit(f'missing {os.path.relpath(f, ROOT)}: build the launcher first (launcher\\README.md)')
 if not TAG:
@@ -71,12 +74,16 @@ FPS counter, language. F2 opens the trophy list. Settings are saved in work\\rep
 work\\gamedata (trophies in work\\gamedata\\trophies).
 
 MULTIPLAYER (launcher): play the local multiplayer modes over the network. The host clicks MULTIPLAYER >
-Host game: PAIN starts, and up to 3 friends join with MULTIPLAYER > Join (the host's address and port). The
-friends see the host's screen, hear the game and play with their controller (or the keyboard) as controllers
-2 to 4; they do not need the game files. Over the internet the host forwards the TCP port (47400) on the
-router, or everyone uses a VPN such as Tailscale or ZeroTier. Allow REPAIN.exe in the Windows firewall prompt.
-Several players on ONE PC (extra controllers): tools\\repain_nettest.exe local --players 2. The join window can
-smooth and sharpen the picture: shaders\\README.txt (F2 in the window).
+Host game and gets a join code (it is also put on the clipboard). Up to 3 friends open MULTIPLAYER, type the
+code and click Join with code: no router setup is needed. The friends see the host's screen (H.264 video),
+hear the game and play with their controller (or the keyboard) as controllers 2 to 4; they do not need the
+game files. Allow REPAIN.exe in the Windows firewall prompt. Joining by address (same network, a VPN, or a
+forwarded port 47400) still works. Several players on ONE PC (extra controllers): tools\\repain_nettest.exe
+local --players 2. The join window can smooth and sharpen the picture: shaders\\README.txt (F2 in the window).
+
+PS5 and PS4 controllers (DualSense, DualShock 4) work directly, over USB or Bluetooth, with rumble: no extra
+program is needed. To check one: tools\\pspad_test.exe --live. If a controller acts twice (DS4Windows or Steam
+Input also makes it an Xbox controller), close that program or turn on its "hide controller" option.
 
 The 07.60 update and the DLC licences are included (characters, outfits, Museum, Speed Oocher...).
 The game's log is written to work\\last_run760.log.
@@ -106,6 +113,8 @@ def pack(name, parts, level=6):
             z.write(LAUNCHER_INI, 'launcher.ini')
             z.write(XINPUT_PROXY, 'port/build760/xinput1_4.dll')
             z.write(NETTEST_EXE, 'tools/repain_nettest.exe')
+            for exe in CHECK_EXES:
+                z.write(exe, 'tools/' + os.path.basename(exe))
             for name in sorted(os.listdir(SHADERS_DIR)):
                 z.write(os.path.join(SHADERS_DIR, name), 'shaders/' + name)
             if TAG:

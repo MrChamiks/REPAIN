@@ -2323,3 +2323,24 @@ owner) back over the PPU's store. Fix: read the line once with volatile 8-byte l
 both the LS and resv_line from it (checked in the IR: 16 `load atomic volatile i64`, no second read). Lesson: a
 "copy from the copy" in C is not a guarantee about how many times guest memory is read -- use volatile/atomic loads
 when the number of reads matters.
+
+## 5 Dec 2026 -- MULTIPLAYER over the internet without port forwarding, H.264, PS5/PS4 controllers
+
+- **Join codes** (`launcher/src/p2p.cpp`, `rendezvous.cpp`): rendezvous on free public MQTT brokers over wss
+  (HiveMQ 8884, EMQX 8084, Mosquitto 8081, Eclipse 443; all at once), key = PBKDF2-SHA256(code, 20000), topic =
+  hash of the key, messages AES-256-GCM. Candidates: LAN IPv4, global IPv6, STUN-reflexive (Google, Cloudflare),
+  UPnP-mapped (own SSDP + SOAP, lease 2 h, renewed every 50 min). Hello/ack punch packets (16-byte token) to all
+  candidates from both sides every 150 ms for 12 s; the first address that answers carries KCP (MTU 1200,
+  nodelay 1/5 ms/2, congestion control on, window 1024, ~600 KB send queue before Send blocks). Measured under Wine
+  on one PC: join in 0.13 s, 22 Mbit/s each way, 2 bots at 30 FPS with 0 broken frames. Not measured yet: a real
+  pair of NATs.
+- **H.264** (`video.cpp`): one Media Foundation encoder per player in its writer thread, fed only the pictures it
+  sends (no broken references when a slow link skips); hardware async MFT first, then the software one, then JPEG.
+  CBR, low latency, no B frames, GOP 2 s, forced key frame on start and on the player's KEY request. Wine has an
+  H.264 decoder but no encoder: the player path was checked with x264 pictures (150 frames, every test-picture
+  number right after decoding, 0.73 Mbit/s for 640x360 vs ~3.9 for JPEG); the encoder path needs Windows
+  (`video_test.exe`).
+- **PS controllers** (`pspad.cpp`): DualSense 0x0CE6 / Edge 0x0DF2 / DS4 0x05C4 0x09CC 0x0BA0. USB reports 0x01;
+  Bluetooth starts with the short 0x01 report until a feature report is read (0x05 / 0x02), then 0x31 / 0x11.
+  Rumble output 0x02 (DS USB, 48 bytes), 0x31 + CRC32 seed 0xA2 (DS BT), 0x05 (DS4 USB), 0x11 + CRC (DS4 BT).
+  Checked against hand-built reports only; a real controller still to try (`pspad_test --live`).

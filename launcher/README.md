@@ -47,10 +47,20 @@ has the window in each state.
 | `src\netplay.cpp`, `src\netplay.h` | MULTIPLAYER: the dialog, the host (capture, sound, players) and the join window |
 | `src\netshared.h` | the shared memory between the host and the controller proxy |
 | `src\present.cpp`, `src\present.h` | the join window's Direct3D 11 picture and shader chain |
+| `src\p2p.cpp`, `src\p2p.h` | join codes: the UDP path (STUN, UPnP, hole punching, KCP) and the TCP stream |
+| `src\rendezvous.cpp`, `src\rendezvous.h` | the meeting points (MQTT over WebSockets) and the code's crypto |
+| `src\video.cpp`, `src\video.h` | H.264 through Media Foundation, colour conversion |
+| `src\pspad.cpp`, `src\pspad.h` | PS5 / PS4 controllers over HID (used by the proxy and the join window) |
+| `third_party\kcp\` | KCP (MIT): reliable, low-delay stream over UDP |
 | `xinput_proxy\` | `xinput1_4.dll` for `port\build760`: the remote players' controllers |
 | `shaders\` | packed as `shaders\`: `chain.txt`, an example pass, how to write one |
 | `test\nettest.cpp` | `repain_nettest.exe`: automated MULTIPLAYER tests and several players on one PC |
 | `test\fake_xinput.cpp` | TEST ONLY: scripted controllers for `repain_nettest pads` where there are none |
+| `test\pspad_test.cpp` | `pspad_test.exe`: the PS controller reader's tests; `--live` checks a real controller |
+| `test\p2p_test.cpp` | `p2p_test.exe`: codes, crypto, host + player over the meeting points; `--host` / `--join` across PCs |
+| `test\video_test.cpp` | `video_test.exe`: colours, H.264 decoding, this PC's encoder round trip |
+| `test\local_rendezvous.py` | TEST ONLY: a local meeting point (MQTT over WebSocket) and STUN server, no internet needed |
+| `test\fake_h264_host.py`, `test\make_test_h264.py` | TEST ONLY: H.264 pictures from ffmpeg (no encoder under Wine) |
 | `test\mingw-w64.cmake` | MinGW-w64 cross toolchain (CI / Linux builds) |
 | `res\launcher.rc` | icon, `background.png` (embedded), manifest (per-monitor DPI), version info |
 | `res\make_icon.ps1` | rebuilds `res\repain.ico` from `work\mods\repain_logo.png` |
@@ -133,25 +143,45 @@ above a screenshot.
 PAIN's local multiplayer (Fortress and the other party modes) over the network, in the "remote play" way: the
 game runs on the host only.
 
-- **Host game**: the launcher listens on the TCP port (default 47400), then starts the game as PLAY does. For each
-  player who joins it sends the game window's picture (PrintWindow, JPEG through WIC, 30 FPS; *Picture* Low 480p /
-  Normal 540p / High 720p, about 4 / 6 / 10 Mbit/s per player) and the game's sound (WASAPI process loopback of
-  PainRecomp.exe, 48 kHz PCM, about 1.5 Mbit/s; Windows 10 2004 or later). The status line shows the players and
-  their controller numbers. When the game exits, the session ends.
+- **Host game**: the launcher gives a **join code** (shown, and put on the clipboard) and listens on the TCP port
+  (default 47400), then starts the game as PLAY does. For each player who joins it sends the game window's picture
+  and the game's sound (WASAPI process loopback of PainRecomp.exe, 48 kHz PCM, about 1.5 Mbit/s; Windows 10 2004
+  or later). The status line shows the code, the players and their controller numbers. When the game exits, the
+  session ends.
+- **Join codes** (no port forwarding; `src\p2p.h`): host and player meet on free public MQTT brokers over secure
+  WebSockets (HiveMQ, EMQX, Mosquitto, Eclipse; all at once, so one being down changes nothing), exchange their
+  addresses (LAN, IPv6, the public address from a STUN server, a port the router opened by UPnP), send each other
+  small UDP packets until both NATs let them through, and run the netplay stream over that UDP path with KCP. The
+  code is never sent: the topic is a hash of a key derived from it (PBKDF2), and the messages are encrypted with
+  that key (AES-GCM). It fails only when neither PC can be reached (strict NAT or a provider's CGNAT on both sides,
+  no UPnP, no IPv6): the join window then says so; a virtual LAN (Tailscale, ZeroTier) or a forwarded port is the
+  way out. *Join code* in the dialog (on by default) turns it off for the host (`online=0`).
+- **Picture**: H.264 for players who can decode it (Media Foundation: the graphics card's encoder, NVENC / AMF /
+  Quick Sync, else Microsoft's software encoder; one encoder per player, which gets only the pictures that are
+  sent, so a slow link skips pictures without breaking the video; the bitrate follows the link). *Picture* Low
+  720p 30 FPS about 3 Mbit/s, Normal 1080p 30 FPS about 6 Mbit/s, High 1080p 60 FPS about 12 Mbit/s per player
+  (never larger than the game window). Players without H.264 (Windows N without the Media Feature Pack), or a host
+  whose encoder fails, use JPEG as before (480p / 540p / 720p at 30 FPS, about 4 / 6 / 10 Mbit/s).
+  `REPAIN_NET_JPEG=1` forces JPEG (tests).
 - **Controllers**: `port\build760\xinput1_4.dll` (from `xinput_proxy\`) is loaded by `PainRecomp.exe` instead of
   the system one (Windows looks in the exe's folder first). It forwards everything to `System32\xinput1_4.dll`;
   while the launcher hosts, each joined player shows up as one more XInput controller on a free index from 1 to 3,
   so the game sees controllers 2 to 4. Index 0 is never taken, so the host keeps player 1 (controller or the
   keyboard fallback). Rumble the game sets on those controllers goes back to the player. Without a session the
   DLL only forwards, and the game itself needs no change.
-- **Join**: a window with the host's picture and sound; this PC's first controller (or the keyboard, same keys as
+- **PS5 / PS4 controllers** (`src\pspad.h`): the proxy and the join window read DualSense, DualSense Edge and
+  DualShock 4 controllers directly over HID (USB and Bluetooth) and use them as XInput controllers, with rumble,
+  in single player too. A controller another program holds for itself (DS4Windows with "hide") is left to it.
+  `REPAIN_NO_PSPAD=1` turns the reader off.
+- **Join**: with the code (*Join with code*) or by address (*Join by address*: same network, a VPN, or a forwarded
+  TCP port). A window with the host's picture and sound; this PC's first controller (or the keyboard, same keys as
   the game) is sent every 8 ms when it changes and at least every 100 ms. F11 or Alt+Enter: full screen; F1: hide
   the info line (controller number, players, ping, FPS, Mbit/s).
 - A player who sends nothing for 6 s is dropped; so is a host that sends nothing for 6 s. Up to 3 players.
-- Over the internet the host must forward the TCP port on the router (or everyone uses a VPN such as Tailscale or
-  ZeroTier), and allow `REPAIN.exe` in the Windows firewall prompt the first time.
+- Allow `REPAIN.exe` in the Windows firewall prompt the first time. Joining by address over the internet needs
+  the TCP port forwarded on the host's router (or a VPN); joining with the code does not.
 - Settings are kept in `work\launcher_state.ini`, section `[netplay]`. The log lines start with `netplay:`.
-- The protocol is described at the top of `src\netplay.cpp` (version 2; host and players must run the same
+- The protocol is described at the top of `src\netplay.cpp` (version 3; host and players must run the same
   release).
 - A player keeps their controller number for the whole session: when one leaves, the others are not renumbered;
   a newcomer takes the lowest free number.
@@ -172,6 +202,11 @@ process on this PC:
                                              or test\fake_xinput1_4.dll as the system XInput: CI / Wine)
     repain_nettest local --players 2         play: the real game with controller 1, a join window for each of
                                              controllers 2 and 3; in the game they are 2 and 3, via the network
+    repain_nettest online                    the join code: a test host and 2 bots over the public meeting
+                                             points (needs the internet): 8 checks
+    p2p_test --host  /  p2p_test --join CODE the join code between two PCs (behind two routers): 4 MB each way
+    video_test                               this PC's H.264 encoder and decoder
+    pspad_test --live                        a PS5 / PS4 controller, as the game sees it (L2 / R2 rumble)
 
 `auto` starts a test host (`--test-source`) and three bot players, and plays the game's part itself: it loads
 `xinput1_4.dll` and polls it like PainRecomp.exe. It checks the connection, the controller numbers, each bot's
@@ -180,12 +215,20 @@ the rumble, the picture shaders, a full game, a player who drops out (numbers st
 the session, a slow player (the others keep 30 FPS), a host crash, and that without a session the proxy answers
 exactly like the system XInput. Reports and logs stay in `%TEMP%\repain_nettest_<pid>` when a check fails.
 
-Under Wine (Linux CI), the proxy must be loaded as a native DLL: `WINEDLLOVERRIDES="xinput1_4=n,b"`.
+Under Wine (Linux CI), the proxy must be loaded as a native DLL: `WINEDLLOVERRIDES="xinput1_4=n,b"`. Without
+internet, `python test\local_rendezvous.py` runs a meeting point and a STUN server on the PC:
+`REPAIN_RENDEZVOUS=ws://127.0.0.1:18083/mqtt REPAIN_STUN=127.0.0.1:13478 REPAIN_NO_UPNP=1`. Wine has no H.264
+encoder, so the host uses JPEG there; `test\fake_h264_host.py` sends H.264 test pictures to a player instead.
 
 ## Limitations
 
-- MULTIPLAYER sends JPEG pictures, not video: it needs more bandwidth than a video stream, and the delay is the
-  network's ping plus about one frame. The players hear the game, not each other (use Discord for voice).
+- MULTIPLAYER streams the host's game window (remote play): the delay is the network's ping plus about one or two
+  frames, and the picture is as sharp as the bandwidth allows. Each player running their own copy of the game
+  (as in PC games made for online play) is not possible here: PAIN's physics would have to give exactly the same
+  result on every PC, and it does not. The players hear the game, not each other (use Discord for voice).
+- The host captures the window with PrintWindow, which costs the host some CPU at 60 FPS; a later step is for the
+  game to hand its finished frame to the launcher directly.
+- The meeting points are free public brokers run by others: if all four are down, join by address works still.
 
 - tar gives no progress figure: the installing step shows a sweeping bar.
 - The first UPDATE on an install the launcher has never seen downloads the 1.3 GB data zip too (no recorded
