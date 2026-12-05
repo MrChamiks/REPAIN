@@ -778,7 +778,11 @@ static Layout BuildLayout(int cw, int ch) {
     // one status line, the most relevant first
     if (g.hosting) { L.status = netplay::HostStatus(); L.dot = kDotBlue; }
     else if (g.busy == Busy::Game) { L.status = L"PAIN is running..."; L.dot = kDotBlue; }
-    else if (g.busy == Busy::Joined) { L.status = L"Playing on " + g.net.joinAddress + L" (close the multiplayer window to stop)"; L.dot = kDotBlue; }
+    else if (g.busy == Busy::Joined) {
+        L.status = (g.joinOpt.code.empty() ? L"Playing on " + g.net.joinAddress : L"Playing with code " + g.joinOpt.code) +
+                   L" (close the multiplayer window to stop)";
+        L.dot = kDotBlue;
+    }
     else if (g.busy == Busy::Installer) { L.status = g.installerLine; L.dot = kDotBlue; }
     else if (g.busy == Busy::Updating && g.dataMode) { L.status = L"Downloading the game data..."; L.dot = kDotBlue; }
     else if (g.busy == Busy::Updating) { L.status = L"Updating to " + Widen(g.latest.tag) + L"..."; L.dot = kDotOrange; }
@@ -1153,6 +1157,30 @@ static void HostGame() {
     }
     g.hosting = true;
     if (g.hostOpt.testSource) { InvalidateRect(g.hwnd, nullptr, FALSE); return; }  // tests: no game
+    std::wstring code = netplay::HostCode();
+    if (!code.empty()) {
+        // the friends need the code before the game takes the screen: show it, and put it on the clipboard
+        bool copied = false;
+        if (OpenClipboard(g.hwnd)) {
+            EmptyClipboard();
+            size_t bytes = (code.size() + 1) * sizeof(wchar_t);
+            HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (mem) {
+                memcpy(GlobalLock(mem), code.c_str(), bytes);
+                GlobalUnlock(mem);
+                copied = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+                if (!copied) GlobalFree(mem);
+            }
+            CloseClipboard();
+        }
+        std::wstring msg = L"Your join code:\n\n        " + code + L"\n\n" +
+                           (copied ? L"It is on the clipboard: paste it to your friends (Discord, a message...).\n"
+                                   : L"Send it to your friends (Discord, a message...).\n") +
+                           L"They open MULTIPLAYER in their launcher, type the code and press Join with code.\n\n"
+                           L"The launcher's status line shows the code while you host. Press OK to start PAIN.";
+        if (!g.hostArg) MessageBoxW(g.hwnd, msg.c_str(), L"REPAIN multiplayer", MB_OK | MB_ICONINFORMATION);
+        Log(L"netplay: join code %s", code.c_str());
+    }
     Play();
     if (g.busy != Busy::Game) { netplay::StopHost(); g.hosting = false; }
 }
@@ -1162,6 +1190,7 @@ static void JoinGame() {
     if (!g.noShaders) g.joinOpt.shaders = g.net.shaders;
     if (g.joinOpt.shaderDir.empty()) g.joinOpt.shaderDir = P.root + L"\\shaders";  // chain.txt, .hlsl (present.h)
     if (!netplay::StartJoin(g.hwnd, g.net.joinAddress, g.net.joinPort, g.joinOpt, err)) {
+        g.joinOpt.code.clear();
         MessageBoxW(g.hwnd, err.c_str(), L"REPAIN multiplayer", MB_OK | MB_ICONERROR);
         return;
     }
@@ -1182,7 +1211,10 @@ static void Multiplayer() {
     g.net = s;
     netplay::SaveSettings(P.stateFile, g.net);
     if (r == 1) HostGame();
-    else JoinGame();
+    else {
+        g.joinOpt.code = r == 3 ? g.net.joinCode : std::wstring();
+        JoinGame();
+    }
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
@@ -1425,6 +1457,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     // command line: --root <dir>, --auto-update, --install-from <image>, --quit-when-done, MULTIPLAYER (see below)
     std::wstring rootOverride;
     int portArg = 0;
+    bool noOnline = false;
     bool openDialog = false;
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -1436,6 +1469,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--quit-when-done") g.quitWhenDone = true;
         else if (a == L"--host") g.hostArg = true;                         // MULTIPLAYER host with the saved settings
         else if (a == L"--join" && i + 1 < argc) g.joinArg = argv[++i];     // MULTIPLAYER join <address[:port]>
+        else if (a == L"--join-code" && i + 1 < argc) { g.joinOpt.code = argv[++i]; g.joinArg = L"code"; }  // ... or a code
+        else if (a == L"--no-online") noOnline = true;                       // host without a join code
         // MULTIPLAYER tests and several players on one PC (launcher\test\nettest.cpp, launcher\README.md)
         else if (a == L"--port" && i + 1 < argc) portArg = _wtoi(argv[++i]);
         else if (a == L"--test-source") g.hostOpt.testSource = true;
@@ -1469,6 +1504,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     netplay::SetLog(NetLog);
     netplay::LoadSettings(P.stateFile, g.net);
     if (portArg > 0 && portArg < 65536) g.net.port = g.net.joinPort = (uint16_t)portArg;
+    if (noOnline) g.net.online = false;
 
     // one launcher at a time: a second start brings the first one forward (join windows and test hosts excepted)
     HANDLE single = g.multiInstance ? nullptr : CreateMutexW(nullptr, TRUE, L"Local\\REPAIN-Launcher");
@@ -1540,7 +1576,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             int p = _wtoi(a.c_str() + c + 1);
             if (p > 0 && p < 65536) { g.net.joinPort = (uint16_t)p; a.resize(c); }
         }
-        g.net.joinAddress = a;
+        if (g.joinOpt.code.empty()) g.net.joinAddress = a;
         JoinGame();
     } else if (g.hostArg && (g.hostOpt.testSource || (g.discOk && g.dataOk))) {
         HostGame();

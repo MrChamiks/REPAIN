@@ -22,6 +22,13 @@
 //       side. Controllers 2 to 4 reach the game through the network path, as a friend's would.
 //       --test-source: the test picture instead of the game (no game files needed).
 //
+//   repain_nettest online [--players 2] [--port 47561]
+//       Automated, the join code (no port forwarding, src/p2p.h): a test host gives a code through the public
+//       meeting points (or REPAIN_RENDEZVOUS / REPAIN_STUN, e.g. test/local_rendezvous.py), bot players join with
+//       it. Checks the code, the meeting points, the players' pictures and sound over the UDP path, a wrong code,
+//       and the end of the session. Needs the internet (not the game). The bots are on this PC, so the path is the
+//       LAN one: across routers, use p2p_test --host / --join on two PCs.
+//
 // Defaults: REPAIN.exe and xinput1_4.dll next to this exe, else ..\REPAIN.exe and ..\port\build760\xinput1_4.dll.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -709,6 +716,107 @@ static int RunLocal(int players, bool testSource) {
     return 0;
 }
 
+static int RunOnline(int players) {
+    wprintf(L"REPAIN multiplayer test, join code: %d players, port %u\n  launcher %ls\n  work     %ls\n\n", players,
+            (unsigned)gPort, gLauncher.c_str(), gWork.c_str());
+    std::wstring status = gWork + L"\\host.json";
+    DeleteFileW(status.c_str());
+    Proc host;
+    if (!Spawn(gLauncher, L"--root \"" + gWork + L"\" --host --test-source --port " + std::to_wstring(gPort) +
+                              L" --net-status \"" + status + L"\" --exit-after 300",
+               host))
+        return 2;
+    std::string code;
+    bool gotCode = WaitFor(15, [&] { code = JVal(ReadText(status), "code"); return !code.empty(); });
+    Check(gotCode, "host gives a join code", code);
+    if (!gotCode) { TailLog(); host.kill(); return 1; }
+    std::string rv;
+    bool online = WaitFor(20, [&] { rv = JVal(ReadText(status), "rendezvous"); return rv.find("online") != std::string::npos; });
+    Check(online, "host reaches the meeting points", rv);
+    WaitFor(6, [&] { return !JVal(ReadText(status), "public").empty(); });
+    std::string st = ReadText(status);
+    printf("  info  public address %s; %s\n", JVal(st, "public").empty() ? "(none: STUN not reached)" : JVal(st, "public").c_str(),
+           JVal(st, "upnp").c_str());
+    if (!online) { TailLog(); host.kill(); return 1; }
+
+    std::wstring wcode(code.begin(), code.end());
+    std::vector<Proc> bots(players);
+    for (int i = 0; i < players; ++i) {
+        DeleteFileW(ReportPath(i + 1).c_str());
+        Spawn(gLauncher, L"--root \"" + gWork + L"\" --join-code " + wcode + L" --bot " + std::to_wstring(i + 1) +
+                             L" --report \"" + ReportPath(i + 1) + L"\" --no-sound --exit-after 120 --place " +
+                             std::to_wstring(20 + i * 330) + L",40,320,200",
+              bots[i]);
+    }
+    std::string det;
+    bool all = WaitFor(40, [&] {
+        det.clear();
+        int n = 0;
+        for (int i = 1; i <= players; ++i) {
+            std::string r = Report(i);
+            det += Fmt("bot%d=%s ", i, JVal(r, "state").empty() ? "-" : JVal(r, "state").c_str());
+            n += JVal(r, "state") == "connected";
+        }
+        return n == players;
+    });
+    Check(all, "players join with the code", det);
+    if (all) {
+        Sleep(6000);
+        det.clear();
+        bool ok = true;
+        for (int i = 1; i <= players; ++i) {
+            std::string r = Report(i);
+            double fps = JNum(r, "fps"), frames = JNum(r, "frames"), bad = JNum(r, "frameErrors"), ping = JNum(r, "pingMs");
+            det += Fmt("bot%d %.0f frames %.0f bad %.1f fps ping %.0f ms; ", i, frames, bad, fps, ping);
+            ok = ok && frames > 60 && bad == 0 && fps > 20;
+        }
+        Check(ok, "pictures arrive whole over the UDP path", det);
+        det.clear();
+        ok = true;
+        for (int i = 1; i <= players; ++i) {
+            double chunks = JNum(Report(i), "audioChunks");
+            det += Fmt("bot%d %.0f chunks; ", i, chunks);
+            ok = ok && chunks > 50;
+        }
+        Check(ok, "sound arrives", det);
+        Check((int)JNum(ReadText(status), "onlineJoins", 0) >= players, "host counts the players who used the code",
+              Fmt("%d", (int)JNum(ReadText(status), "onlineJoins", 0)));
+    }
+    // a wrong code: nobody answers
+    Proc wrong;
+    int wb = players + 1;
+    DeleteFileW(ReportPath(wb).c_str());
+    Spawn(gLauncher, L"--root \"" + gWork + L"\" --join-code 2222-3333-4444 --bot " + std::to_wstring(wb) +
+                         L" --report \"" + ReportPath(wb) + L"\" --no-sound --exit-after 60 --place 20,300,320,200",
+          wrong);
+    std::string ws;
+    bool refused = WaitFor(45, [&] { ws = JVal(Report(wb), "state"); return ws == "error"; });
+    Check(refused, "a wrong code finds no host", JVal(Report(wb), "reason"));
+    if (wrong.running()) CloseWindows(wrong.pi.dwProcessId);
+    // the host stops: the players are told
+    CloseWindows(host.pi.dwProcessId);
+    det.clear();
+    bool told = WaitFor(20, [&] {
+        det.clear();
+        int n = 0;
+        for (int i = 1; i <= players; ++i) {
+            std::string s2 = JVal(Report(i), "state");
+            det += Fmt("bot%d=%s ", i, s2.c_str());
+            n += s2 == "bye" || s2 == "lost";
+        }
+        return n == players;
+    });
+    Check(told, "players told when the host stops", det);
+    WaitForSingleObject(host.pi.hProcess, 10000);
+    for (auto& b : bots) { if (b.running()) CloseWindows(b.pi.dwProcessId); }
+    for (auto& b : bots) { if (b.pi.hProcess) WaitForSingleObject(b.pi.hProcess, 5000); b.kill(); }
+    wrong.kill();
+    host.kill();
+    if (gFails) TailLog();
+    printf("\n%d passed, %d failed\n", gPasses, gFails);
+    return gFails ? 1 : 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     WSADATA wd;
@@ -736,15 +844,20 @@ int wmain(int argc, wchar_t** argv) {
         if (!portSet) gPort = 47400;
         return RunLocal(players, testSource);
     }
-    if (mode != L"auto" && mode != L"pads") { printf("usage: repain_nettest auto|pads|local [options] (see the top of nettest.cpp)\n"); return 2; }
+    if (mode != L"auto" && mode != L"pads" && mode != L"online") {
+        printf("usage: repain_nettest auto|pads|local|online [options] (see the top of nettest.cpp)\n");
+        return 2;
+    }
+    if (mode == L"online" && !portSet) gPort = 47561;
     if (mode == L"pads" && !portSet) gPort = 47541;
     if (players < 1 || players > 3) players = 3;
-    if (!Exists(gProxy)) { wprintf(L"xinput1_4.dll not found: %ls (use --proxy)\n", gProxy.c_str()); return 2; }
+    if (mode == L"online" && players == 3 && argc < 4) players = 2;
+    if (mode != L"online" && !Exists(gProxy)) { wprintf(L"xinput1_4.dll not found: %ls (use --proxy)\n", gProxy.c_str()); return 2; }
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     gWork = std::wstring(tmp) + L"repain_nettest_" + std::to_wstring(GetCurrentProcessId());
     CreateDirectoryW(gWork.c_str(), nullptr);
-    int rc = mode == L"pads" ? RunPads(players) : RunAuto(players);
+    int rc = mode == L"pads" ? RunPads(players) : mode == L"online" ? RunOnline(players) : RunAuto(players);
     if (!keep && rc == 0) {
         // the reports and logs stay when a check failed
         std::wstring cmd = L"cmd /c rmdir /s /q \"" + gWork + L"\"";

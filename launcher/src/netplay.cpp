@@ -45,6 +45,7 @@
 
 #include "netplay.h"
 #include "netshared.h"
+#include "p2p.h"
 #include "present.h"
 #include "pspad.h"
 
@@ -67,7 +68,7 @@ static const int kSocketTimeoutMs = 6000;
 static const int kAudioRate = 48000, kAudioChannels = 2;
 
 static LogFn gLog = nullptr;
-void SetLog(LogFn fn) { gLog = fn; }
+void SetLog(LogFn fn) { gLog = fn; p2p::SetLog(fn); }
 static void Log(const wchar_t* fmt, ...) {
     if (!gLog) return;
     wchar_t buf[1024];
@@ -127,26 +128,9 @@ static bool WsaInit() {
     return ok;
 }
 
-static bool SendAll(SOCKET s, const void* p, size_t n) {
-    const char* c = (const char*)p;
-    while (n) {
-        int k = send(s, c, (int)std::min<size_t>(n, 1 << 20), 0);
-        if (k <= 0) return false;
-        c += k;
-        n -= (size_t)k;
-    }
-    return true;
-}
-static bool RecvAll(SOCKET s, void* p, size_t n) {
-    char* c = (char*)p;
-    while (n) {
-        int k = recv(s, c, (int)std::min<size_t>(n, 1 << 20), 0);
-        if (k <= 0) return false;
-        c += k;
-        n -= (size_t)k;
-    }
-    return true;
-}
+// The protocol runs on a p2p::Stream: a TCP socket (join by address) or KCP over UDP (join by code, p2p.h).
+static bool SendAll(p2p::Stream* s, const void* p, size_t n) { return s && s->Send(p, n); }
+static bool RecvAll(p2p::Stream* s, void* p, size_t n) { return s && s->Recv(p, n); }
 static std::vector<uint8_t> MakeMsg(uint8_t type, const void* a, uint32_t na, const void* b = nullptr, uint32_t nb = 0) {
     std::vector<uint8_t> m(5 + (size_t)na + nb);
     m[0] = type;
@@ -156,11 +140,11 @@ static std::vector<uint8_t> MakeMsg(uint8_t type, const void* a, uint32_t na, co
     if (nb) memcpy(&m[5 + na], b, nb);
     return m;
 }
-static bool SendMsg(SOCKET s, uint8_t type, const void* a, uint32_t na) {
+static bool SendMsg(p2p::Stream* s, uint8_t type, const void* a, uint32_t na) {
     std::vector<uint8_t> m = MakeMsg(type, a, na);
     return SendAll(s, m.data(), m.size());
 }
-static bool RecvMsg(SOCKET s, uint8_t* type, std::vector<uint8_t>& body) {
+static bool RecvMsg(p2p::Stream* s, uint8_t* type, std::vector<uint8_t>& body) {
     uint8_t h[5];
     if (!RecvAll(s, h, 5)) return false;
     uint32_t len;
@@ -384,6 +368,9 @@ void LoadSettings(const std::wstring& f, Settings& s) {
     p = GetPrivateProfileIntW(sec, L"join_port", 47400, f.c_str());
     s.joinPort = (uint16_t)(p >= 1 && p <= 65535 ? p : 47400);
     s.shaders = GetPrivateProfileIntW(sec, L"shaders", 1, f.c_str()) != 0;
+    s.online = GetPrivateProfileIntW(sec, L"online", 1, f.c_str()) != 0;
+    GetPrivateProfileStringW(sec, L"join_code", L"", buf, 256, f.c_str());
+    s.joinCode = buf;
 }
 void SaveSettings(const std::wstring& f, const Settings& s) {
     const wchar_t* sec = L"netplay";
@@ -393,6 +380,8 @@ void SaveSettings(const std::wstring& f, const Settings& s) {
     WritePrivateProfileStringW(sec, L"join_address", s.joinAddress.c_str(), f.c_str());
     WritePrivateProfileStringW(sec, L"join_port", std::to_wstring(s.joinPort).c_str(), f.c_str());
     WritePrivateProfileStringW(sec, L"shaders", s.shaders ? L"1" : L"0", f.c_str());
+    WritePrivateProfileStringW(sec, L"online", s.online ? L"1" : L"0", f.c_str());
+    WritePrivateProfileStringW(sec, L"join_code", s.joinCode.c_str(), f.c_str());
 }
 
 // Picture height and JPEG quality per setting. At 30 FPS: about 4, 6 and 10 Mbit/s for each player.
@@ -410,7 +399,7 @@ static void QualityParams(int q, int* height, float* jpegQ) {
 typedef std::shared_ptr<const std::vector<uint8_t>> MsgPtr;
 
 struct Peer {
-    SOCKET s = INVALID_SOCKET;
+    std::unique_ptr<p2p::Stream> s;
     int slot = -1;
     std::string addr;
     std::mutex mu;
@@ -428,6 +417,9 @@ struct HostState {
     std::mutex mu;  // peers, status fields
     std::vector<std::shared_ptr<Peer>> peers;
     SOCKET listener = INVALID_SOCKET;
+    std::unique_ptr<p2p::OnlineHost> online;   // join code (Settings::online), null when not used
+    std::thread onlineT;
+    std::wstring onlineCode, onlineError;
     std::atomic<bool> stop{false};
     HWND notify = nullptr;
     Settings set;
@@ -480,7 +472,7 @@ static void PeerReader(std::shared_ptr<Peer> p) {
     HostState* h = gHost;
     std::vector<uint8_t> body;
     uint8_t type;
-    while (!p->dead && !h->stop && RecvMsg(p->s, &type, body)) {
+    while (!p->dead && !h->stop && RecvMsg(p->s.get(), &type, body)) {
         if (type == MSG_PAD && body.size() == sizeof(RepainNetPad)) {
             RepainNetPad pad;
             memcpy(&pad, body.data(), sizeof pad);
@@ -511,9 +503,9 @@ static void PeerWriter(std::shared_ptr<Peer> p) {
             if (p->frameNum != p->sentNum) { frame = p->frame; num = p->frameNum; }
         }
         bool ok = true;
-        for (auto& m : ctrl) ok = ok && SendAll(p->s, m.data(), m.size());
-        for (auto& m : audio) ok = ok && SendAll(p->s, m->data(), m->size());
-        if (ok && frame) { ok = SendAll(p->s, frame->data(), frame->size()); p->sentNum = num; }
+        for (auto& m : ctrl) ok = ok && SendAll(p->s.get(), m.data(), m.size());
+        for (auto& m : audio) ok = ok && SendAll(p->s.get(), m->data(), m->size());
+        if (ok && frame) { ok = SendAll(p->s.get(), frame->data(), frame->size()); p->sentNum = num; }
         if (!ok) break;
         if (h->stop) {
             std::lock_guard<std::mutex> lk(p->mu);
@@ -524,13 +516,26 @@ static void PeerWriter(std::shared_ptr<Peer> p) {
     p->cv.notify_all();
 }
 
-static void Handshake(HostState* h, SOCKET s, std::string addr) {
+// A Stream shared between the handshake thread and the peer (the handshake may still hold it briefly).
+class SharedStream final : public p2p::Stream {
+public:
+    explicit SharedStream(std::shared_ptr<p2p::Stream> s) : s_(std::move(s)) {}
+    bool Send(const void* p, size_t n) override { return s_->Send(p, n); }
+    bool Recv(void* p, size_t n) override { return s_->Recv(p, n); }
+    void Shutdown() override { s_->Shutdown(); }
+    std::string PeerName() const override { return s_->PeerName(); }
+    bool Online() const override { return s_->Online(); }
+
+private:
+    std::shared_ptr<p2p::Stream> s_;
+};
+
+static void Handshake(HostState* h, std::shared_ptr<p2p::Stream> sp, std::string addr) {
     struct Done { HostState* h; ~Done() { h->handshakes--; } } done{h};
-    TuneSocket(s);
+    p2p::Stream* s = sp.get();
     char hello[8];
     if (!RecvAll(s, hello, 8) || memcmp(hello, "RPNJ", 4) != 0) {
         Log(L"netplay: %s is not a REPAIN player, closed", W(addr).c_str());
-        closesocket(s);
         return;
     }
     uint32_t ver;
@@ -549,7 +554,6 @@ static void Handshake(HostState* h, SOCKET s, std::string addr) {
             if (slot < 0) reason = 1;
             else {
                 p = std::make_shared<Peer>();
-                p->s = s;
                 p->slot = slot;
                 p->addr = addr;
                 RepainNetSlot& sl = h->sh->slot[slot];
@@ -569,11 +573,17 @@ static void Handshake(HostState* h, SOCKET s, std::string addr) {
     memcpy(reply + 8, &sl1, 4);
     memcpy(reply + 12, &reason, 4);
     if (!p) h->refusals++;
-    if (!SendAll(s, reply, 16) || !p) {
+    bool sent = SendAll(s, reply, 16);
+    if (p) {
+        // the peer owns the stream from now on (the service thread removes a dead peer and closes it)
+        std::lock_guard<std::mutex> lk(p->mu);
+        p->s.reset(new SharedStream(sp));
+    }
+    if (!sent || !p) {
         Log(L"netplay: %s refused (%s)", W(addr).c_str(),
             reason == 2 ? L"other netplay version" : reason == 1 ? L"game full" : L"send failed");
-        if (p) p->dead = true;  // the service thread removes it
-        else closesocket(s);
+        if (p) p->dead = true;
+        else Sleep(200);   // let the refusal reach them before the stream closes
         return;
     }
     h->joinsEver++;
@@ -596,8 +606,23 @@ static void AcceptLoop() {
         }
         char ip[64];
         inet_ntop(AF_INET, &a.sin_addr, ip, sizeof ip);
+        TuneSocket(s);
         h->handshakes++;
-        std::thread(Handshake, h, s, std::string(ip)).detach();
+        std::shared_ptr<p2p::Stream> st(p2p::TcpStream(s, ip).release());
+        std::thread(Handshake, h, st, std::string(ip)).detach();
+    }
+}
+
+// Players who joined with the code (p2p.h): their streams arrive here once the path is open.
+static void OnlineAcceptLoop() {
+    HostState* h = gHost;
+    while (!h->stop) {
+        std::unique_ptr<p2p::Stream> s = h->online->Accept(250);
+        if (!s) continue;
+        std::string name = s->PeerName();
+        h->handshakes++;
+        std::shared_ptr<p2p::Stream> st(s.release());
+        std::thread(Handshake, h, st, name).detach();
     }
 }
 
@@ -938,10 +963,12 @@ static void ReapPeer(const std::shared_ptr<Peer>& p) {
     HostState* h = gHost;
     p->dead = true;
     p->cv.notify_all();
-    shutdown(p->s, SD_BOTH);
-    closesocket(p->s);
+    p2p::Stream* st;
+    { std::lock_guard<std::mutex> lk(p->mu); st = p->s.get(); }
+    if (st) st->Shutdown();
     if (p->reader.joinable()) p->reader.join();
     if (p->writer.joinable()) p->writer.join();
+    { std::lock_guard<std::mutex> lk(p->mu); p->s.reset(); }
     if (p->slot >= 0) {
         RepainNetSlot& sl = h->sh->slot[p->slot];
         InterlockedExchange(&sl.active, 0);
@@ -967,7 +994,13 @@ static void WriteHostStatus(HostState* h) {
          ",\"audioState\":" + std::to_string(h->audioState.load()) + ",\"joinsEver\":" + std::to_string(h->joinsEver.load()) +
          ",\"refusals\":" + std::to_string(h->refusals.load()) + ",\"proxySeenMsAgo\":" +
          std::to_string(h->sh->proxySeen ? (long)(GetTickCount() - (DWORD)h->sh->proxySeen) : -1L) +
-         ",\"stopping\":" + (h->stop ? "true" : "false") + "}\n";
+         ",\"stopping\":" + (h->stop ? "true" : "false");
+    if (h->online) {
+        p2p::HostInfo oi = h->online->Info();
+        j += ",\"code\":" + JsonStr(oi.code) + ",\"rendezvous\":" + JsonStr(U8(oi.rendezvous)) + ",\"upnp\":" +
+             JsonStr(U8(oi.upnp)) + ",\"public\":" + JsonStr(U8(oi.publicAddr)) + ",\"onlineJoins\":" + std::to_string(oi.joins);
+    }
+    j += "}\n";
     WriteFileAtomic(h->opt.statusFile, j);
 }
 
@@ -1058,8 +1091,17 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, con
         delete h;
         return false;
     }
+    if (s.online) {
+        // join code: same port number on UDP (p2p.h). A failure here leaves the TCP hosting working.
+        std::wstring oerr;
+        h->online = p2p::StartOnlineHost(s.port, std::string(), oerr);
+        if (!h->online) Log(L"netplay online: not available: %s", oerr.c_str());
+        else h->onlineCode = W(h->online->Info().code);
+        if (!h->online) h->onlineError = oerr;
+    }
     gHost = h;
     h->acceptT = std::thread(AcceptLoop);
+    if (h->online) h->onlineT = std::thread(OnlineAcceptLoop);
     h->serviceT = std::thread(ServiceLoop);
     h->captureT = std::thread(CaptureLoop);
     if (s.sound) h->audioT = std::thread(AudioLoop);
@@ -1083,6 +1125,8 @@ void StopHost() {
     h->stop = true;
     closesocket(h->listener);
     if (h->acceptT.joinable()) h->acceptT.join();
+    if (h->onlineT.joinable()) h->onlineT.join();
+    if (h->online) h->online->Stop();   // closes the UDP port for new players, removes the UPnP mapping
     if (h->serviceT.joinable()) h->serviceT.join();
     bool clean = JoinFor(h->captureT, h->captureDone, 3000);
     clean = JoinFor(h->audioT, h->audioDone, 6000) && clean;
@@ -1096,6 +1140,7 @@ void StopHost() {
     }
     for (auto& p : peers) ReapPeer(p);
     if (!h->opt.statusFile.empty()) WriteHostStatus(h);  // "stopping": true, no players
+    h->online.reset();
     // the proxy stops using the block when the heartbeat is old: make it old now
     InterlockedExchange(&h->sh->heartbeat, (LONG)(GetTickCount() - 10 * REPAIN_NET_HEARTBEAT_MS));
     UnmapViewOfFile(h->sh);
@@ -1107,11 +1152,22 @@ void StopHost() {
 
 bool Hosting() { return gHost != nullptr; }
 
+std::wstring HostCode() {
+    std::lock_guard<std::mutex> g(gHostMx);
+    return gHost ? gHost->onlineCode : std::wstring();
+}
+
 std::wstring HostStatus() {
     std::lock_guard<std::mutex> g(gHostMx);
     HostState* h = gHost;
     if (!h) return std::wstring();
-    std::wstring s = L"Hosting on port " + std::to_wstring(h->set.port);
+    std::wstring s;
+    if (h->online) {
+        p2p::HostInfo oi = h->online->Info();
+        s = L"Join code " + W(oi.code) + L" [" + oi.rendezvous + L"]. Also on port " + std::to_wstring(h->set.port);
+    } else {
+        s = L"Hosting on port " + std::to_wstring(h->set.port);
+    }
     std::vector<int> ctl;
     {
         std::lock_guard<std::mutex> lk(h->mu);
@@ -1217,7 +1273,9 @@ struct JoinState {
     HWND hwnd = nullptr, notify = nullptr;
     std::wstring address;
     uint16_t port = 0;
-    SOCKET sock = INVALID_SOCKET;
+    SOCKET sock = INVALID_SOCKET;            // while connecting by address (CloseJoin wakes it)
+    std::atomic<p2p::Stream*> stream{nullptr};
+    std::string code;                        // joining with a code (p2p.h) instead of an address
     std::thread ui;
     bool fullscreen = false;
     WINDOWPLACEMENT place = {sizeof(WINDOWPLACEMENT)};
@@ -1389,34 +1447,50 @@ static void JoinNet() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IWICImagingFactory* wic = NewWic();
     SoundOut sound;
-    std::string host = U8(j->address);
-    char ps[16];
-    snprintf(ps, sizeof ps, "%u", (unsigned)j->port);
-    addrinfo hints = {};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
-    SOCKET s = INVALID_SOCKET;
+    std::unique_ptr<p2p::Stream> stream;
     if (!wic) { SetJoinStatus(L"Windows Imaging Component is not available."); SetJoinState("error", L"no WIC"); }
-    else if (getaddrinfo(host.c_str(), ps, &hints, &res) != 0 || !res) {
-        SetJoinStatus(L"Cannot find the host \"" + j->address + L"\". Check the address.");
-        SetJoinState("error", L"address not found");
-    }
-    else {
-        s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        j->sock = s;
-        if (!ConnectTimeout(s, res->ai_addr, (int)res->ai_addrlen, 10000, j->quit)) {
-            SetJoinState("error", L"cannot connect");
-            if (!j->quit)
-                SetJoinStatus(L"Cannot connect to " + j->address + L":" + std::to_wstring(j->port) +
-                              L". Is the host hosting, and is the port open (router forwarding, firewall)?");
-            closesocket(s);
-            s = INVALID_SOCKET;
+    else if (!j->code.empty()) {
+        // online: find the host through the meeting points and open the path (no port forwarding)
+        std::wstring err;
+        stream = p2p::JoinWithCode(j->code, j->quit, [](const std::wstring& st) {
+            SetJoinStatus(L"Join code: " + st + L"...");
+        }, err);
+        if (!stream && !j->quit) {
+            SetJoinStatus(err);
+            SetJoinState("error", err);
+        }
+    } else {
+        std::string host = U8(j->address);
+        char ps[16];
+        snprintf(ps, sizeof ps, "%u", (unsigned)j->port);
+        addrinfo hints = {};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        if (getaddrinfo(host.c_str(), ps, &hints, &res) != 0 || !res) {
+            SetJoinStatus(L"Cannot find the host \"" + j->address + L"\". Check the address.");
+            SetJoinState("error", L"address not found");
+        } else {
+            SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            j->sock = s;
+            if (!ConnectTimeout(s, res->ai_addr, (int)res->ai_addrlen, 10000, j->quit)) {
+                SetJoinState("error", L"cannot connect");
+                if (!j->quit)
+                    SetJoinStatus(L"Cannot connect to " + j->address + L":" + std::to_wstring(j->port) +
+                                  L". Is the host hosting, and is the port open (router forwarding, firewall)? "
+                                  L"Joining with the host's code needs no open port.");
+                closesocket(s);
+            } else {
+                TuneSocket(s);
+                stream = p2p::TcpStream(s, host);
+            }
+            j->sock = INVALID_SOCKET;
+            freeaddrinfo(res);
         }
     }
-    if (res) freeaddrinfo(res);
-    if (s != INVALID_SOCKET) {
-        TuneSocket(s);
+    if (stream) {
+        p2p::Stream* s = stream.get();
+        j->stream = s;
         char hello[8];
         memcpy(hello, "RPNJ", 4);
         memcpy(hello + 4, &kVersion, 4);
@@ -1542,7 +1616,7 @@ static void JoinNet() {
                     }
                 }
                 j->connected = false;
-                shutdown(s, SD_BOTH);
+                s->Shutdown();
                 input.join();
                 SetPadRumble(j->padIndex, 0, 0);  // stop any rumble the game left on
                 if (!bye.empty()) SetJoinState("bye", bye);
@@ -1551,7 +1625,8 @@ static void JoinNet() {
                     SetJoinStatus(!bye.empty() ? bye : L"The connection to the host was lost.");
             }
         }
-        closesocket(s);
+        { std::lock_guard<std::mutex> lk(j->mu); j->stream = nullptr; }
+        stream.reset();
     }
     sound.Close();
     Rel(wic);
@@ -1779,7 +1854,11 @@ static void JoinUi() {
     }
     j->quit = true;
     j->connected = false;
-    if (j->sock != INVALID_SOCKET) shutdown(j->sock, SD_BOTH);  // wakes recv / connect
+    if (j->sock != INVALID_SOCKET) shutdown(j->sock, SD_BOTH);  // wakes connect
+    {
+        std::lock_guard<std::mutex> lk(j->mu);
+        if (p2p::Stream* st = j->stream.load()) st->Shutdown();  // wakes recv
+    }
     net.join();
     {
         std::lock_guard<std::mutex> lk(j->mu);
@@ -1791,6 +1870,11 @@ static void JoinUi() {
 }
 
 bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, const JoinOptions& o, std::wstring& err) {
+    std::string code;
+    if (!o.code.empty() && !p2p::NormalizeCode(o.code, &code)) {
+        err = L"This is not a join code: it has 12 letters and digits, like K7QM-4XHT-9CRA.";
+        return false;
+    }
     if (gJoin && !gJoin->quit) { err = L"Already joined."; return false; }
     if (!WsaInit()) { err = L"Windows networking (Winsock) is not available."; return false; }
     if (gJoin) {
@@ -1803,8 +1887,10 @@ bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, const Jo
     gJoin->address = address;
     gJoin->port = port;
     gJoin->opt = o;
+    gJoin->code = code;
     gJoin->ui = std::thread(JoinUi);
-    Log(L"netplay: joining %s:%u%s", address.c_str(), (unsigned)port, o.bot ? L" (bot)" : L"");
+    if (!code.empty()) Log(L"netplay: joining with a code%s", o.bot ? L" (bot)" : L"");
+    else Log(L"netplay: joining %s:%u%s", address.c_str(), (unsigned)port, o.bot ? L" (bot)" : L"");
     return true;
 }
 
@@ -1821,7 +1907,7 @@ void CloseJoin() {
 // ---------------------------------------------------------------------------------------------------------------
 enum {
     IDC_HOST_PORT = 1001, IDC_QUALITY, IDC_SOUND, IDC_HOST_BTN, IDC_JOIN_ADDR, IDC_JOIN_PORT, IDC_JOIN_BTN,
-    IDC_CANCEL_BTN, IDC_SHADERS
+    IDC_CANCEL_BTN, IDC_SHADERS, IDC_ONLINE, IDC_JOIN_CODE, IDC_JOIN_CODE_BTN
 };
 
 struct DlgState {
@@ -1867,7 +1953,23 @@ static LRESULT CALLBACK DlgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             d->s->quality = (int)SendDlgItemMessageW(h, IDC_QUALITY, CB_GETCURSEL, 0, 0);
             if (d->s->quality < 0) d->s->quality = QUALITY_NORMAL;
             d->s->sound = IsDlgButtonChecked(h, IDC_SOUND) == BST_CHECKED;
+            d->s->online = IsDlgButtonChecked(h, IDC_ONLINE) == BST_CHECKED;
             d->result = 1;
+            d->done = true;
+            return 0;
+        }
+        if (id == IDC_JOIN_CODE_BTN || (id == IDOK && GetFocus() && GetDlgCtrlID(GetFocus()) == IDC_JOIN_CODE)) {
+            std::wstring typed = GetText(h, IDC_JOIN_CODE);
+            std::string code;
+            if (!p2p::NormalizeCode(typed, &code)) {
+                MessageBoxW(h, L"Enter the code the host sees: 12 letters and digits, like K7QM-4XHT-9CRA.",
+                            L"Multiplayer", MB_OK | MB_ICONWARNING);
+                SetFocus(GetDlgItem(h, IDC_JOIN_CODE));
+                return 0;
+            }
+            d->s->joinCode = W(code);
+            d->s->shaders = IsDlgButtonChecked(h, IDC_SHADERS) == BST_CHECKED;
+            d->result = 3;
             d->done = true;
             return 0;
         }
@@ -1932,7 +2034,7 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     d.hostBlocked = hostBlocked;
     UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
     auto S = [dpi](int v) { return MulDiv(v, dpi, 96); };
-    const int W = 520, Hh = 432;
+    const int W = 520, Hh = 540;
     RECT wr = {0, 0, S(W), S(Hh)};
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRectExForDpi(&wr, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
@@ -1958,12 +2060,11 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     add(L"STATIC", L"Host a game", 0, L, yy, CW, 24, -1, true);
     yy += 28;
     std::wstring hostText = hostBlocked.empty()
-        ? L"PAIN starts on this PC. Up to 3 friends join and play with their controllers: you are player 1, they are "
-          L"controllers 2 to 4. Over the internet, forward the TCP port on your router, or all use a VPN "
-          L"(Tailscale, ZeroTier)."
+        ? L"PAIN starts on this PC. You get a join code: send it to up to 3 friends. They play with their "
+          L"controllers: you are player 1, they are controllers 2 to 4. No router setup is needed."
         : hostBlocked;
-    add(L"STATIC", hostText.c_str(), 0, L, yy, CW, 84, -1);
-    yy += 90;
+    add(L"STATIC", hostText.c_str(), 0, L, yy, CW, 64, -1);
+    yy += 68;
     add(L"STATIC", L"Port:", 0, L, yy + 3, 50, 22, -1);
     HWND port = add(L"EDIT", std::to_wstring(s.port).c_str(), WS_TABSTOP | ES_NUMBER | WS_BORDER, L + 50, yy, 70, 24, IDC_HOST_PORT);
     SendMessageW(port, EM_SETLIMITTEXT, 5, 0);
@@ -1977,8 +2078,15 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     HWND snd = add(L"BUTTON", L"Send the game sound to the friends", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy, 300, 24, IDC_SOUND);
     SendMessageW(snd, BM_SETCHECK, s.sound ? BST_CHECKED : BST_UNCHECKED, 0);
     HWND hb = add(L"BUTTON", L"Host game", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130, yy - 2, 130, 30, IDC_HOST_BTN);
-    if (!hostBlocked.empty()) { EnableWindow(hb, FALSE); EnableWindow(port, FALSE); EnableWindow(q, FALSE); EnableWindow(snd, FALSE); }
-    yy += 46;
+    yy += 28;
+    HWND onl = add(L"BUTTON", L"Join code (over the internet, no port forwarding)", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy,
+                   340, 24, IDC_ONLINE);
+    SendMessageW(onl, BM_SETCHECK, s.online ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (!hostBlocked.empty()) {
+        EnableWindow(hb, FALSE); EnableWindow(port, FALSE); EnableWindow(q, FALSE); EnableWindow(snd, FALSE);
+        EnableWindow(onl, FALSE);
+    }
+    yy += 40;
     add(L"STATIC", L"", SS_ETCHEDHORZ, L, yy, CW, 2, -1);
     yy += 14;
     add(L"STATIC", L"Join a game", 0, L, yy, CW, 24, -1, true);
@@ -1987,7 +2095,15 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
         L"See the host's screen and play with your controller (or the keyboard: arrows, Z X A S, Q W, 1 2, Enter, Tab). "
         L"You do not need the game files.",
         0, L, yy, CW, 62, -1);
-    yy += 70;
+    yy += 66;
+    add(L"STATIC", L"Join code:", 0, L, yy + 3, 100, 22, -1);
+    HWND code = add(L"EDIT", s.joinCode.c_str(), WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE | WS_BORDER, L + 100, yy,
+                    210, 24, IDC_JOIN_CODE);
+    SendMessageW(code, EM_SETLIMITTEXT, 20, 0);
+    add(L"BUTTON", L"Join with code", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 150, yy - 3, 150, 30, IDC_JOIN_CODE_BTN);
+    yy += 40;
+    add(L"STATIC", L"Or join by address (same network, a VPN, or a forwarded port):", 0, L, yy, CW, 22, -1);
+    yy += 26;
     add(L"STATIC", L"Host address:", 0, L, yy + 3, 100, 22, -1);
     HWND addr = add(L"EDIT", s.joinAddress.c_str(), WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER, L + 100, yy, 210, 24, IDC_JOIN_ADDR);
     add(L"STATIC", L"Port:", 0, L + 322, yy + 3, 40, 22, -1);
@@ -1996,12 +2112,14 @@ int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked) {
     yy += 40;
     HWND shd = add(L"BUTTON", L"Picture shaders (F2)", BS_AUTOCHECKBOX | WS_TABSTOP, L, yy + 3, 190, 24, IDC_SHADERS);
     SendMessageW(shd, BM_SETCHECK, s.shaders ? BST_CHECKED : BST_UNCHECKED, 0);
-    add(L"BUTTON", L"Join", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130 - 140, yy, 130, 30, IDC_JOIN_BTN);
+    add(L"BUTTON", L"Join by address", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130 - 160, yy, 150, 30, IDC_JOIN_BTN);
     add(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, W - 20 - 130, yy, 130, 30, IDC_CANCEL_BTN);
 
     if (owner) EnableWindow(owner, FALSE);
     ShowWindow(dlg, SW_SHOW);
-    SetFocus(hostBlocked.empty() && s.joinAddress.empty() ? GetDlgItem(dlg, IDC_HOST_BTN) : addr);
+    SetFocus(!hostBlocked.empty() ? code : s.joinAddress.empty() && s.joinCode.empty() ? GetDlgItem(dlg, IDC_HOST_BTN)
+                                                                                         : code);
+    (void)addr;
     MSG msg;
     while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }

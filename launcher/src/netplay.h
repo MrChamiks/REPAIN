@@ -1,6 +1,7 @@
 // netplay.h -- MULTIPLAYER in the launcher: play PAIN's local multiplayer over the network.
 //
-// HOST  The game runs on the host PC only. The launcher listens on a TCP port, sends each joined player the game
+// HOST  The game runs on the host PC only. The launcher listens on a TCP port and gives a join code (p2p.h: no
+//       port forwarding: friends type the code), sends each joined player the game
 //       window's picture (JPEG) and the game's sound (PCM), and puts their controllers into the game through the
 //       xinput1_4.dll proxy next to PainRecomp.exe (see netshared.h): player 1 is the host, the friends are
 //       controllers 2 to 4.
@@ -31,12 +32,15 @@ struct Settings {
     std::wstring joinAddress;  // the last host joined
     uint16_t joinPort = 47400;
     bool shaders = true;       // join window: improve the picture with the shader chain (present.h)
+    bool online = true;        // host: also give a join code (p2p.h: no port forwarding needed)
+    std::wstring joinCode;     // the last code joined
 };
 
 void LoadSettings(const std::wstring& stateFile, Settings& s);
 void SaveSettings(const std::wstring& stateFile, const Settings& s);
 
-// The MULTIPLAYER dialog. Returns 1 = host, 2 = join, 0 = cancelled; `s` holds what the player entered.
+// The MULTIPLAYER dialog. Returns 1 = host, 2 = join by address, 3 = join with a code (s.joinCode), 0 = cancelled;
+// `s` holds what the player entered.
 // `hostBlocked`: why hosting is not possible here (empty = possible), shown in the dialog.
 int ShowDialog(HWND owner, Settings& s, const std::wstring& hostBlocked);
 
@@ -57,6 +61,7 @@ struct JoinOptions {
     bool shaders = true;       // the shader chain (F2 switches it in the window); false = GDI drawing as before
     std::wstring shaderDir;    // chain.txt and .hlsl files (present.h); empty = the built-in default chain
     RECT place = {0, 0, 0, 0}; // window position and size (all 0 = default)
+    std::wstring code;         // join with this code (p2p.h) instead of the address
 };
 
 // Host. `proxyDll`: port\build760\xinput1_4.dll -- without it the friends' controllers do not reach the game.
@@ -64,6 +69,7 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, con
 void StopHost();
 bool Hosting();
 std::wstring HostStatus();  // one line for the launcher's status
+std::wstring HostCode();    // the join code while hosting online, else empty
 
 // Join. Opens the join window on its own thread; WM_NET_JOIN_CLOSED when it closes.
 bool StartJoin(HWND notify, const std::wstring& address, uint16_t port, const JoinOptions& o, std::wstring& err);
