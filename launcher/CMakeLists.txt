@@ -1,7 +1,10 @@
-# REPAIN.exe, the launcher. Builds with the project's portable clang-cl toolchain:
+# REPAIN.exe, the launcher, with the MULTIPLAYER parts. Builds with the project's portable clang-cl toolchain:
 #   cmake -S launcher -B launcher/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 #         -DCMAKE_TOOLCHAIN_FILE=<repo>/port/toolchain-portable.cmake
 #   cmake --build launcher/build
+# (MinGW-w64 works too, e.g. for CI: -DCMAKE_TOOLCHAIN_FILE=launcher/test/mingw-w64.cmake.)
+# Results in launcher/build: REPAIN.exe, xinput1_4.dll (-> port\build760), repain_nettest.exe (tests, not shipped),
+# test/fake_xinput1_4.dll (tests only, never shipped).
 cmake_minimum_required(VERSION 3.20)
 project(REPAINLauncher CXX RC)
 
@@ -14,13 +17,50 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 # launcher.rc needs no SDK header, so drop it.
 set(CMAKE_RC_FLAGS "")
 
+if(MSVC)
+    set(REPAIN_WARN /W3 /EHsc)
+else()
+    # MinGW: no libstdc++/libgcc DLLs next to the exe (set before the targets)
+    set(REPAIN_WARN -Wall -Wno-unknown-pragmas -Wno-cast-function-type)
+    add_compile_definitions(_WIN32_WINNT=0x0A00)
+    add_link_options(-static)
+endif()
+
 add_executable(REPAIN WIN32
     src/main.cpp
     src/http.cpp
+    src/netplay.cpp
+    src/present.cpp
     res/launcher.rc)
 target_compile_definitions(REPAIN PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
-target_compile_options(REPAIN PRIVATE /W3 /EHsc)
-target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 user32 gdi32 comdlg32)
+target_compile_options(REPAIN PRIVATE ${REPAIN_WARN})
+if(NOT MSVC)
+    target_link_options(REPAIN PRIVATE -municode)
+endif()
+target_link_libraries(REPAIN PRIVATE gdiplus winhttp shlwapi shell32 ole32 oleaut32 user32 gdi32 comdlg32 comctl32
+    ws2_32 windowscodecs winmm uuid d3d11 dxgi)
 # the .rc embeds these: rebuild the resources when they change
 set_source_files_properties(res/launcher.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/background.png;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/repain.manifest")
+
+# xinput1_4.dll, the netplay controller proxy: goes to port\build760 next to PainRecomp.exe (work\make_release.py
+# packs it there). It forwards to System32\xinput1_4.dll and adds the remote players' controllers while the
+# launcher hosts a MULTIPLAYER game (src/netshared.h).
+add_library(xinput_proxy SHARED xinput_proxy/xinput_proxy.cpp xinput_proxy/xinput1_4.def)
+set_target_properties(xinput_proxy PROPERTIES OUTPUT_NAME xinput1_4 PREFIX "")
+target_compile_options(xinput_proxy PRIVATE ${REPAIN_WARN})
+
+# repain_nettest.exe: MULTIPLAYER tests and several players on one PC (test/nettest.cpp, launcher/README.md).
+add_executable(repain_nettest test/nettest.cpp)
+target_compile_definitions(repain_nettest PRIVATE UNICODE _UNICODE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(repain_nettest PRIVATE ${REPAIN_WARN})
+target_link_libraries(repain_nettest PRIVATE ws2_32 user32 shell32)
+if(NOT MSVC)
+    target_link_options(repain_nettest PRIVATE -municode)
+endif()
+
+# TEST ONLY: a scripted stand-in for System32\xinput1_4.dll (test/fake_xinput.cpp), for `repain_nettest pads`
+# where there is no controller (CI, Wine). Built into build/test so it can never be packed by mistake.
+add_library(fake_xinput SHARED test/fake_xinput.cpp test/fake_xinput.def)
+set_target_properties(fake_xinput PROPERTIES OUTPUT_NAME fake_xinput1_4 PREFIX ""
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test")

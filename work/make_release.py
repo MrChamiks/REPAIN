@@ -28,7 +28,12 @@ OUT = args[0] if args else os.path.join(ROOT, 'work', 'release')
 # the launcher, packed at the root of the programme zip: build it first (launcher\README.md)
 LAUNCHER_EXE = os.path.join(ROOT, 'launcher', 'build', 'REPAIN.exe')
 LAUNCHER_INI = os.path.join(ROOT, 'launcher', 'launcher.ini')
-for f in (LAUNCHER_EXE, LAUNCHER_INI):
+# the MULTIPLAYER controller proxy, built with the launcher, packed next to PainRecomp.exe
+XINPUT_PROXY = os.path.join(ROOT, 'launcher', 'build', 'xinput1_4.dll')
+# MULTIPLAYER on one PC / tests (tools\repain_nettest.exe local|auto|pads) and the join window's picture shaders
+NETTEST_EXE = os.path.join(ROOT, 'launcher', 'build', 'repain_nettest.exe')
+SHADERS_DIR = os.path.join(ROOT, 'launcher', 'shaders')
+for f in (LAUNCHER_EXE, LAUNCHER_INI, XINPUT_PROXY, NETTEST_EXE, os.path.join(SHADERS_DIR, 'chain.txt')):
     if not os.path.isfile(f):
         sys.exit(f'missing {os.path.relpath(f, ROOT)}: build the launcher first (launcher\\README.md)')
 if not TAG:
@@ -65,6 +70,14 @@ In game, F1 opens the settings: internal resolution (x1 to x4), 60 FPS interpola
 FPS counter, language. F2 opens the trophy list. Settings are saved in work\\repain_settings.ini, saves in
 work\\gamedata (trophies in work\\gamedata\\trophies).
 
+MULTIPLAYER (launcher): play the local multiplayer modes over the network. The host clicks MULTIPLAYER >
+Host game: PAIN starts, and up to 3 friends join with MULTIPLAYER > Join (the host's address and port). The
+friends see the host's screen, hear the game and play with their controller (or the keyboard) as controllers
+2 to 4; they do not need the game files. Over the internet the host forwards the TCP port (47400) on the
+router, or everyone uses a VPN such as Tailscale or ZeroTier. Allow REPAIN.exe in the Windows firewall prompt.
+Several players on ONE PC (extra controllers): tools\\repain_nettest.exe local --players 2. The join window can
+smooth and sharpen the picture: shaders\\README.txt (F2 in the window).
+
 The 07.60 update and the DLC licences are included (characters, outfits, Museum, Speed Oocher...).
 The game's log is written to work\\last_run760.log.
 """
@@ -91,6 +104,10 @@ def pack(name, parts, level=6):
             z.writestr('README.txt', README.replace('\n', '\r\n'))
             z.write(LAUNCHER_EXE, 'REPAIN.exe')
             z.write(LAUNCHER_INI, 'launcher.ini')
+            z.write(XINPUT_PROXY, 'port/build760/xinput1_4.dll')
+            z.write(NETTEST_EXE, 'tools/repain_nettest.exe')
+            for name in sorted(os.listdir(SHADERS_DIR)):
+                z.write(os.path.join(SHADERS_DIR, name), 'shaders/' + name)
             if TAG:
                 z.writestr('version.txt', TAG + '\r\n')
     size = os.path.getsize(path)
