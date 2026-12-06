@@ -52,7 +52,7 @@ static void TestColours() {
     CHECK(nv.size() == (size_t)w * h * 3 / 2);
     video::Nv12ToBgra(nv.data(), w, nv.data() + w * h, w, w, h, back);
     int worst = 0;
-    for (size_t i = 0; i < px.size(); i++) worst = std::max(worst, std::abs((int)px[i] - (int)back[i]));
+    for (size_t i = 0; i < px.size(); i++) worst = (std::max)(worst, std::abs((int)px[i] - (int)back[i]));
     printf("colours: worst difference after the round trip %d (of 255)\n", worst);
     CHECK(worst <= 6);
 }
@@ -141,7 +141,7 @@ static void TestEncode() {
             Pattern(w, h, i, ref);
             double sum = 0;
             for (size_t k = 0; k < ref.size(); k += 4) sum += std::abs((int)ref[k + 1] - (int)bgra[k + 1]);
-            worstMean = std::max(worstMean, sum / (ref.size() / 4));
+            worstMean = (std::max)(worstMean, sum / (ref.size() / 4));
         }
         CHECK(!failed);
     }

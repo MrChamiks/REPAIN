@@ -262,11 +262,20 @@ public:
             b->url = u;
             brokers_.push_back(std::move(b));
         }
-        for (auto& b : brokers_) {
-            Broker* bp = b.get();
-            b->t = std::thread([this, bp] { Run(bp); });
+        // A thread that cannot be created (Windows out of resources) must not leave the others joinable when the
+        // constructor unwinds (std::terminate): stop and join what started, then rethrow.
+        try {
+            for (auto& b : brokers_) {
+                Broker* bp = b.get();
+                b->t = std::thread([this, bp] { Run(bp); });
+            }
+        } catch (...) {
+            stop_ = true;
+            for (auto& b : brokers_) Close(b.get());
+            for (auto& b : brokers_) if (b->t.joinable()) b->t.join();
+            throw;
         }
-        pinger_ = std::thread([this] {
+        try { pinger_ = std::thread([this] {
             int ticks = 0;
             while (!stop_) {
                 Sleep(100);
@@ -274,7 +283,12 @@ public:
                 ticks = 0;
                 for (auto& b : brokers_) Send(b.get(), std::string("\xC0\x00", 2));
             }
-        });
+        }); } catch (...) {
+            stop_ = true;
+            for (auto& b : brokers_) Close(b.get());
+            for (auto& b : brokers_) if (b->t.joinable()) b->t.join();
+            throw;
+        }
     }
     ~Impl() override {
         stop_ = true;

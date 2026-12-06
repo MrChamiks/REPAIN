@@ -696,17 +696,21 @@ private:
                     if (it != sessions_.end()) c = it->second;
                 }
                 if (!c) continue;
+                // from the address the session uses, or one a sealed hello / ack came from (the peer's NAT moved
+                // it): else dropped. Checked before Open, which marks the sequence number as seen: a copy of a
+                // real packet sent first from another address would otherwise burn its number and the real one
+                // would then be dropped as a replay.
+                {
+                    std::lock_guard<std::mutex> lk(c->mu);
+                    if (c->dead) continue;
+                    if (!(a == c->peer) && !c->crypto->Proven(a)) continue;
+                }
                 // sealed with this session's key, not seen before: else dropped
                 int len = c->crypto->Open(p, n, plain.data());
                 if (len < 0) continue;
                 std::lock_guard<std::mutex> lk(c->mu);
                 if (c->dead) continue;
-                // from the address the session uses, or one a sealed hello / ack came from (the peer's NAT moved
-                // it): the session follows. Any other address: dropped.
-                if (!(a == c->peer)) {
-                    if (!c->crypto->Proven(a)) continue;
-                    c->peer = a;
-                }
+                if (!(a == c->peer)) c->peer = a;   // proven above: the session follows the peer's NAT
                 if (p[1] == 'X') {
                     c->dead = true;
                     c->cv.notify_all();
@@ -1053,7 +1057,11 @@ static bool Keep(const char* kind) {
 // Deletes a Rendezvous on another thread: closing its WebSocket connections can take seconds (a receive that
 // must time out), and nobody should wait for that.
 struct DetachDelete {
-    void operator()(rdv::Rendezvous* r) const { if (r) std::thread([r] { delete r; }).detach(); }
+    // (in a deleter, which runs in noexcept code: a thread that cannot be created deletes it here instead)
+    void operator()(rdv::Rendezvous* r) const {
+        if (!r) return;
+        try { std::thread([r] { delete r; }).detach(); } catch (...) { delete r; }
+    }
 };
 using RdvPtr = std::unique_ptr<rdv::Rendezvous, DetachDelete>;
 
@@ -1215,6 +1223,7 @@ private:
         std::shared_ptr<SessCrypto> crypto;   // the session key (hellos, acks and the stream are sealed with it)
         std::vector<Addr> cands;
         double until;
+        double first;   // when the join was first seen: repeats can keep it pending for 40 s at most
         std::shared_ptr<KcpCore> core;
     };
     std::string code_;
@@ -1231,7 +1240,7 @@ private:
     std::wstring upnp_ = L"looking for a UPnP router";
     std::string publicAddr_;
     std::map<std::string, Pending> pending_;   // by client nonce
-    std::map<std::string, double> doneNonces_; // nonces of joins that ended, kept 15 min: a replayed join is ignored
+    std::map<std::string, double> doneNonces_; // nonces of joins that ended, kept 1300 s: a replayed join is ignored
     std::deque<std::shared_ptr<KcpCore>> ready_;
     int joins_ = 0;
 
@@ -1312,13 +1321,15 @@ private:
                     if (ParseAddr(c, &a) && p.cands.size() < 12) p.cands.push_back(a);
                 }
                 p.until = NowS() + 20;
+                p.first = NowS();
                 it = pending_.emplace(nonce, std::move(p)).first;
                 it->second.crypto->hostRandHex = rdv::Hex(hostRand, 16);
                 Log(L"netplay online: a player with the code asks to join (%d addresses)", (int)it->second.cands.size());
             } else if (it->second.core) {
                 return;   // that player is in already
             } else {
-                it->second.until = NowS() + 20;   // the same player asking again (from another broker)
+                // the same player asking again (from another broker), or someone replaying it: never past 40 s
+                it->second.until = (std::min)(NowS() + 20, it->second.first + 40);
             }
             reply = "t=ok\nn=" + nonce + "\nts=" + std::to_string(now) + "\nr=" + it->second.crypto->hostRandHex +
                     "\nconv=" + std::to_string(it->second.crypto->conv) + "\n";
@@ -1372,7 +1383,9 @@ private:
                 double now = NowS();
                 for (auto it = pending_.begin(); it != pending_.end();) {
                     if (now > it->second.until && (!it->second.core || it->second.core.use_count() <= 1)) {
-                        doneNonces_[it->first] = now + 900;
+                        // kept longer than a join's time is accepted (+-600 s around the host's clock, so a
+                        // replay is valid for up to 1200 s after it was sent)
+                        doneNonces_[it->first] = now + 1300;
                         it = pending_.erase(it);
                         continue;
                     }

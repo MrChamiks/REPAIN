@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xinput.h>
+#include <stdlib.h>   // atoi (MSVC headers do not bring it in through windows.h)
 
 struct FakeShared {
     volatile long rumbleL[4], rumbleR[4], count[4];

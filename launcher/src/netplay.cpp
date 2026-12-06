@@ -521,7 +521,16 @@ static void Notify(HostState* h) {
 }
 
 static void PushCtrl(Peer& p, std::vector<uint8_t> m) {
-    { std::lock_guard<std::mutex> lk(p.mu); p.ctrl.push_back(std::move(m)); }
+    {
+        std::lock_guard<std::mutex> lk(p.mu);
+        // A PONG replaces one still waiting: the reader parses PINGs from the socket buffer far faster than the
+        // writer sends one message per SendAll, so a peer flooding PINGs (no authentication is needed in address
+        // mode) grew this queue without limit. Only the latest answer matters for the ping time.
+        if (!m.empty() && m[0] == MSG_PONG)
+            for (auto& q : p.ctrl)
+                if (!q.empty() && q[0] == MSG_PONG) { q = std::move(m); return; }
+        p.ctrl.push_back(std::move(m));
+    }
     p.cv.notify_one();
 }
 
@@ -1410,7 +1419,10 @@ bool StartHost(HWND notify, const Settings& s, const std::wstring& proxyDll, con
         // Join code: players come only through the code (UDP, sealed with keys from the code, p2p.h). No TCP
         // port is opened: anyone who could reach it would join without the code.
         std::wstring oerr;
-        h->online = p2p::StartOnlineHost(s.port, std::string(), oerr);
+        // its threads (UDP mux, brokers, gather, punch) can throw when Windows is out of resources: a failed
+        // start, not an exception through the window procedure
+        try { h->online = p2p::StartOnlineHost(s.port, std::string(), oerr); }
+        catch (...) { h->online.reset(); if (oerr.empty()) oerr = L"could not start its threads"; }
         if (!h->online)
             return fail(L"Cannot host with a join code: " + oerr + L".\n\nPick another port, or turn off \"join code\" in "
                         L"MULTIPLAYER to host by address.");

@@ -107,8 +107,8 @@ def pack(name, parts, level=6):
             z.write(LAUNCHER_INI, 'launcher.ini')
             z.write(XINPUT_PROXY, 'port/netplay/xinput1_4.dll')
             z.write(JOIN_EXE, 'REPAIN-Join.exe')
-            for name in sorted(os.listdir(SHADERS_DIR)):
-                z.write(os.path.join(SHADERS_DIR, name), 'shaders/' + name)
+            for sh in sorted(os.listdir(SHADERS_DIR)):   # not 'name': the zip's name is printed below
+                z.write(os.path.join(SHADERS_DIR, sh), 'shaders/' + sh)
             if TAG:
                 z.writestr('version.txt', TAG + '\r\n')
     size = os.path.getsize(path)

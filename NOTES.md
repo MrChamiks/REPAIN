@@ -2417,3 +2417,21 @@ when the number of reads matters.
 - Checked under Wine: `repain_nettest auto` 31/31, `repain_nettest online --players 2` 9/9, `p2p_test` all, the
   proxy installed / removed around a stand-in game, a foreign xinput1_4.dll kept, the handshake cap, `--join-code`
   with a bad code exits 1. Not checked: a real pair of NATs since the change, Windows itself.
+
+## 7 Dec 2026 -- PR #9 (MULTIPLAYER) merged, with review fixes
+- Re-review of dog6's rewrite: the 10 points of the first review are fixed in the code (no TCP with a code, every
+  UDP session packet AES-256-GCM with a per-session key and a replay window, finite UPnP lease, handshake cap,
+  reader/writer race, rbuf cap, StopHost off the UI thread, bad code exits, code not logged).
+- Our fixes on top: a PONG replaces one still queued (a peer flooding PINGs, no authentication in address mode,
+  grew the host's control queue without limit); RxLoop checks the source address before Open marks the sequence
+  number as seen; done join nonces kept 1300 s (a join is accepted +-600 s) and repeats keep a join pending 40 s at
+  most; thread creation failures in the rendezvous constructor, the rendezvous deleter and StartOnlineHost no
+  longer end in std::terminate; the test tools build with clang-cl + MSVC headers; make_release.py printed a shader
+  name instead of the zip's.
+- cellPad: with the MULTIPLAYER proxy loaded, Auto counts only the pads the system's XInput (System32) reports, so
+  the friends' pads no longer switch the host's PlayStation pad (HID) off; the friends' pads do not drive the
+  host's F1 / F2 overlay or change its button prompts.
+- Checked on Windows with our build: repain_nettest auto 31/31; p2p_test's code and crypto checks pass (its online
+  part needs a rendezvous, not run); the real game hosted by address on loopback with a bot: H.264 30 FPS, sound,
+  pad on controller 2, the game logs the proxy, and the proxy is removed when the game ends. Not run: a join-code
+  session between two networks after these changes.
