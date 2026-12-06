@@ -1034,7 +1034,7 @@ index 76c5505..ed5a8b2 100644
  }
  #endif
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index 7fa8cab..a9b585a 100644
+index 7fa8cab9..a90dd482 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -186,6 +186,42 @@ static int pad_host_window_focused(void)
@@ -1281,7 +1281,7 @@ index 7fa8cab..a9b585a 100644
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
          u16 btns = 0;
          if (gp->wButtons & XINPUT_GAMEPAD_BACK)           btns |= CELL_PAD_CTRL_SELECT;
-@@ -297,14 +505,484 @@ static void pad_poll_xinput(void)
+@@ -297,14 +505,517 @@ static void pad_poll_xinput(void)
      }
  }
  
@@ -1298,8 +1298,8 @@ index 7fa8cab..a9b585a 100644
 + * Each pad gets the first port no Xbox pad holds and keeps it. Rumble from
 + * cellPadSetActDirect is sent from the pad's reader thread. PS button = F1.
 + * F1 "PlayStation pads" (g_pad_sony_mode): Auto, the default, gives these pads
-+ * ports only while no XInput pad is connected and no PlayStation-aware XInput
-+ * proxy is loaded (Steam Input / DS4Windows / a proxy would show the pad twice);
++ * ports only while no local XInput pad is connected (Steam Input / DS4Windows
++ * would show the pad twice; MULTIPLAYER friends through the launcher proxy do not count);
 + * Always / Off. A pad gets a port only once it has sent a report.
 + * -------------------------------------------------------------------------*/
 +#include <wchar.h>
@@ -1589,8 +1589,8 @@ index 7fa8cab..a9b585a 100644
 +}
 +static int sony_enabled(void) { return sony_mode() != 0; }
 +
-+/* An XInput proxy that already exposes PlayStation pads as XInput (PR #9's xinput1_4.dll exports
-+ * RepainProxyInfo, ordinal 200): with it loaded, reading the same pads here would show them twice. */
++/* The launcher's XInput proxy (PR #9's xinput1_4.dll, exports RepainProxyInfo @200), next to the exe only while
++ * hosting MULTIPLAYER: it shows the joined friends as XInput pads at indexes 1-3. */
 +static int sony_proxy_loaded(void)
 +{
 +    static int r = -1;
@@ -1601,9 +1601,38 @@ index 7fa8cab..a9b585a 100644
 +            HMODULE m = GetModuleHandleW(dlls[i]);
 +            if (m && (GetProcAddress(m, "RepainProxyInfo") || GetProcAddress(m, (LPCSTR)(ULONG_PTR)200))) r = 1;
 +        }
-+        if (r) { printf("[cellPad] XInput proxy with PlayStation support loaded: the HID reader stays off in Auto\n"); fflush(stdout); }
++        if (r) { printf("[cellPad] MULTIPLAYER XInput proxy loaded: its remote players do not turn the PlayStation pad reader off\n"); fflush(stdout); }
 +    }
 +    return r;
++}
++
++/* With the proxy loaded, is XInput port p one of its remote players? Asked of System32's own xinput1_4.dll (a full
++ * path, so not the proxy again): a port the real XInput sees empty is a friend's. Only ports with a pad are asked,
++ * at most every 500 ms (an empty-slot query is the expensive one, see PAD_POLL_INTERVAL_MS). */
++static int sony_remote_port(int p)
++{
++    if (p <= 0 || p >= XUSER_MAX_COUNT || !sony_proxy_loaded()) return 0;
++    static DWORD (WINAPI *real_get)(DWORD, XINPUT_STATE*) = NULL;
++    static int tried = 0, remote[XUSER_MAX_COUNT];
++    static unsigned long long next[XUSER_MAX_COUNT];
++    if (!tried) {
++        tried = 1;
++        wchar_t path[MAX_PATH];
++        UINT n = GetSystemDirectoryW(path, MAX_PATH - 20);
++        if (n && n < MAX_PATH - 20) {
++            wcscat(path, L"\\xinput1_4.dll");
++            HMODULE m = LoadLibraryW(path);
++            if (m) real_get = (DWORD (WINAPI *)(DWORD, XINPUT_STATE*))(void*)GetProcAddress(m, "XInputGetState");
++        }
++    }
++    if (!real_get) return 0;
++    const unsigned long long now = GetTickCount64();
++    if (now >= next[p]) {
++        XINPUT_STATE st;
++        remote[p] = real_get((DWORD)p, &st) != ERROR_SUCCESS;
++        next[p] = now + 500;
++    }
++    return remote[p];
 +}
 +
 +static void sony_start(void)
@@ -1644,11 +1673,15 @@ index 7fa8cab..a9b585a 100644
 +        return;
 +    }
 +    int used[PAD_MAX_HOST_PORTS], any_xinput = 0;
-+    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) { used[p] = s_host_state[p].connected; any_xinput |= used[p]; }   /* Xbox pads */
-+    /* Auto: a PlayStation pad that Steam Input, DS4Windows or a proxy also shows as XInput would get a second
-+     * port (and its Select+Start / PS would reach the overlay twice), so the HID reader only gives ports while
-+     * no XInput pad is connected. */
-+    const int active = mode == 2 || (mode == 1 && !any_xinput && !sony_proxy_loaded());
++    for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) {
++        used[p] = s_host_state[p].connected;                       /* XInput pads */
++        if (used[p] && !sony_remote_port(p)) any_xinput = 1;       /* ... on this PC, not a MULTIPLAYER friend */
++    }
++    /* Auto: a PlayStation pad that Steam Input or DS4Windows also shows as XInput would get a second port (and
++     * its Select+Start / PS would reach the overlay twice), so the HID reader only gives ports while no local
++     * XInput pad is connected. Friends joined through the MULTIPLAYER proxy do not count: they are other people's
++     * pads, and the host's own PlayStation pad keeps working while they play. */
++    const int active = mode == 2 || (mode == 1 && !any_xinput);
 +    for (int k = 0; k < SONY_MAX; k++) {
 +        SonyPad* d = &s_sony[k];
 +        const int had = d->port;
@@ -1767,7 +1800,7 @@ index 7fa8cab..a9b585a 100644
  }
  
  #endif /* PAD_BACKEND_XINPUT */
-@@ -485,13 +1163,27 @@ static unsigned long long pad_now_ms(void)
+@@ -485,13 +1196,27 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -1798,7 +1831,7 @@ index 7fa8cab..a9b585a 100644
      s_last_ms = now;
      /* A real pad streams reports at roughly this rate whether or not anything
       * changed, and libpad buffers them; a fresh sweep is a fresh report for
-@@ -500,12 +1192,23 @@ static void pad_poll_backend(void)
+@@ -500,12 +1225,23 @@ static void pad_poll_backend(void)
  
  #if PAD_BACKEND_XINPUT
      pad_poll_xinput();
@@ -1822,7 +1855,7 @@ index 7fa8cab..a9b585a 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -581,7 +1284,9 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -581,7 +1317,9 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      memset(data, 0, sizeof(CellPadData));
  
      /* Poll fresh state */
@@ -1832,7 +1865,7 @@ index 7fa8cab..a9b585a 100644
  
      /* YDKJ_INJECT_PAD: the game's wait loop polls the pad (cellPadSetActDirect /
       * GetData) -- if it's parked on a "press button" prompt after loading, no
-@@ -657,8 +1362,22 @@ skip_inject: ;
+@@ -657,8 +1395,22 @@ skip_inject: ;
       * Split correctly — writing the whole value into DIGITAL1 with DIGITAL2=0
       * left every face button (cross/circle/triangle/square, L1/L2/R1/R2) dead.
       * (via sagemono, PR #42) */
@@ -1857,7 +1890,7 @@ index 7fa8cab..a9b585a 100644
  
      /* PAD_AUTOPRESS: headless bring-up input -- pulse CROSS then START every few
       * seconds of polling so boot screens that wait for input advance without a
-@@ -760,6 +1479,13 @@ skip_inject: ;
+@@ -760,6 +1512,13 @@ skip_inject: ;
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
@@ -1871,7 +1904,7 @@ index 7fa8cab..a9b585a 100644
  
      /* Analog sticks */
      /* PAD_STICK="lx,ly,rx,ry" (0-255, 128 = centred): hold the analog sticks at
-@@ -858,6 +1584,13 @@ skip_inject: ;
+@@ -858,6 +1617,13 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Y] = 399; /* gravity */
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
@@ -1885,7 +1918,7 @@ index 7fa8cab..a9b585a 100644
      }
      }  /* end connected block */
  
-@@ -1142,12 +1875,14 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1142,12 +1908,14 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
      u16 lo, hi;
      pad_rumble_levels(param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL],
                        param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE], &lo, &hi);

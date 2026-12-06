@@ -34,8 +34,8 @@ Q / W = L1 / R1, 1 / 2 = L2 / R2, Enter = START, Tab = SELECT.
 
 PlayStation pads are read directly, with no Steam or DS4Windows needed, and rumble like Xbox pads (F1 Vibration).
 Create / Share (or a touchpad click) is SELECT, Options is START. F1 "PlayStation pads": **Auto** (the default) reads
-them only while no Xbox-style pad is connected, so a pad that Steam Input, DS4Windows or an XInput proxy already turns
-into an Xbox pad is not seen twice; **Always** reads them next to Xbox pads (use HidHide or turn Steam Input off for that
+them only while no Xbox-style pad is connected on this PC, so a pad that Steam Input or DS4Windows already turns
+into an Xbox pad is not seen twice (friends joined through MULTIPLAYER do not count); **Always** reads them next to Xbox pads (use HidHide or turn Steam Input off for that
 pad); **Off**.
 
 A DualShock 3 over USB is started by the game itself (it sends the pad the start-up requests Windows' own driver never
