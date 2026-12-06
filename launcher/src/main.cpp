@@ -7,6 +7,7 @@
 //   INSTALL GAME        when game\disc is missing: asks for the player's PAIN disc image, then runs
 //                       installer\install_pain.ps1 hidden and shows its output lines as the status
 //   UPDATE              downloads the latest release's zips and extracts them over the folder with Windows' tar.exe
+//   MULTIPLAYER         host (the game + a TCP server for up to 3 players) or join a host: see netplay.h
 // So a player only needs REPAIN-760-1-programme.zip: the launcher does the rest.
 // Saves (work\gamedata), settings (work\repain_settings.ini) and the cache (work\hdd1) are never touched.
 //
@@ -37,6 +38,7 @@ namespace Gdiplus { using std::max; using std::min; }  // gdiplus.h wants min/ma
 #include "../res/resource.h"
 #include "http.h"
 #include "json.h"
+#include "netplay.h"
 
 using namespace Gdiplus;
 
@@ -118,7 +120,7 @@ static std::wstring FormatBytes(int64_t b) {
 // Every path the launcher uses, from the game folder ("root").
 struct Paths {
     std::wstring root, exe, work, versionFile, stateFile, logFile, iniFile;
-    std::wstring discEboot, update760, update760Usrdir, playCmd, installerPs1;
+    std::wstring discEboot, update760, update760Usrdir, playCmd, installerPs1, proxyDll, proxySrc, gameExe;
 };
 static Paths P;
 
@@ -161,7 +163,7 @@ struct Asset { std::string name, url; int64_t size = -1; bool found = false; };
 struct Release { std::string tag, htmlUrl; Asset programme, update; };
 
 enum class Check { Checking, UpToDate, Available, Failed };
-enum class Busy { None, Game, Installer, Updating };
+enum class Busy { None, Game, Installer, Updating, Joined };
 enum class Phase { Idle, Downloading, Extracting };
 
 struct App {
@@ -175,7 +177,8 @@ struct App {
     // local install
     std::wstring installed;  // version.txt, empty when missing
     bool discOk = false;   // game\disc\PS3_GAME\USRDIR\EBOOT.BIN
-    bool dataOk = false;   // game\update760\USRDIR
+    bool dataOk = false;   // game\update760\USRDIR with the data (not only edats\, which the source tree has)
+    bool exeOk = false;    // port\build760\PainRecomp.exe (missing in a source checkout that is not built)
 
     // update check / update -- written by workers under mx, read by the UI thread
     std::mutex mx;
@@ -190,6 +193,17 @@ struct App {
     std::wstring installerError;  // ... and its "ERROR: ..." line
 
     Busy busy = Busy::None;
+    bool hosting = false;      // MULTIPLAYER: this PC hosts the running game
+    int exitCode = 0;          // the process's exit code when the window closes
+    netplay::Settings net;     // MULTIPLAYER dialog values (launcher_state.ini [netplay])
+    std::wstring joinArg;      // --join <address[:port]>
+    bool hostArg = false;      // --host
+    netplay::HostOptions hostOpt;  // --test-source, --hide-host-pads, --net-status (tests, several players on one PC)
+    netplay::JoinOptions joinOpt;  // --bot, --pad, --report, --no-sound, --place
+    double exitAfter = 0;      // --exit-after <seconds>: close the launcher (tests)
+    bool offline = false;      // --offline: no update check (tests)
+    bool multiInstance = false;  // join windows and test hosts may run next to the normal launcher
+    bool noShaders = false;    // --no-shaders: the join window draws with GDI
     HANDLE updateThread = nullptr;
     std::atomic<bool> cancel{false};
     std::atomic<int> phase{(int)Phase::Idle};
@@ -226,7 +240,20 @@ static std::wstring ReadInstalledVersion() {
 static void RefreshLocal() {
     g.installed = ReadInstalledVersion();
     g.discOk = FileExists(P.discEboot);
-    g.dataOk = DirExists(P.update760Usrdir);
+    // the source tree (git) has USRDIR\edats only: the downloaded data adds UI\, Configurations\ ...
+    g.dataOk = DirExists(P.update760Usrdir) && DirExists(P.update760Usrdir + L"\\UI");
+    g.exeOk = FileExists(P.gameExe);
+}
+
+// PLAY / Host game in a folder without the game program (a source checkout that is not built): say why.
+static bool CheckGameExe() {
+    if (g.exeOk) return true;
+    MessageBoxW(g.hwnd,
+                (L"The game program is missing:\n" + P.gameExe +
+                 L"\n\nThis folder has no built game (it looks like the source code from git). To play, use the folder "
+                 L"you extracted REPAIN-760-1-programme.zip to, or build the game first (README.md, Building).").c_str(),
+                L"REPAIN", MB_OK | MB_ICONERROR);
+    return false;
 }
 
 static int64_t StateUpdateZipSize() {
@@ -294,6 +321,57 @@ static void InitPaths(const std::wstring& rootOverride) {
     P.update760Usrdir = P.update760 + L"\\USRDIR";
     P.installerPs1 = P.root + L"\\installer\\install_pain.ps1";
     P.playCmd = P.root + L"\\PlayPain760.cmd";
+    // MULTIPLAYER: the friends' controllers. The proxy is kept in port\netplay (the game never loads it from there)
+    // and copied next to PainRecomp.exe only while hosting (NetProxyInstall / NetProxyRemove).
+    P.proxyDll = P.root + L"\\port\\build760\\xinput1_4.dll";
+    P.proxySrc = P.root + L"\\port\\netplay\\xinput1_4.dll";
+    if (!FileExists(P.proxySrc) && FileExists(P.root + L"\\launcher\\build\\xinput1_4.dll"))   // built from source
+        P.proxySrc = P.root + L"\\launcher\\build\\xinput1_4.dll";
+    P.gameExe = P.root + L"\\port\\build760\\PainRecomp.exe";
+}
+
+// ---- the MULTIPLAYER controller proxy (launcher\xinput_proxy) -------------------------------------------------
+// Single player must not load it: it is copied next to PainRecomp.exe when the game starts to host, and removed
+// when that game ends (or at the next start, if the launcher was closed or killed meanwhile).
+
+// A REPAIN proxy (not some other xinput1_4.dll the player put there): its export table names RepainProxyInfo.
+static bool IsRepainProxy(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz = {};
+    std::string d;
+    if (GetFileSizeEx(f, &sz) && sz.QuadPart > 0 && sz.QuadPart < (8 << 20)) {
+        d.resize((size_t)sz.QuadPart);
+        DWORD got = 0;
+        if (!ReadFile(f, &d[0], (DWORD)d.size(), &got, nullptr)) got = 0;
+        d.resize(got);
+    }
+    CloseHandle(f);
+    return d.size() > 2 && d[0] == 'M' && d[1] == 'Z' && d.find("RepainProxyInfo") != std::string::npos;
+}
+
+// Copies the proxy next to the game. False with a message if it cannot (missing, or another xinput1_4.dll there).
+static bool NetProxyInstall(std::wstring* why) {
+    if (!FileExists(P.proxySrc)) {
+        *why = L"port\\netplay\\xinput1_4.dll is missing";
+        return false;
+    }
+    if (FileExists(P.proxyDll) && !IsRepainProxy(P.proxyDll)) {
+        *why = L"port\\build760 already has an xinput1_4.dll that is not REPAIN's: remove it to host";
+        return false;
+    }
+    if (!CopyFileW(P.proxySrc.c_str(), P.proxyDll.c_str(), FALSE)) {
+        *why = Fmt(L"cannot copy it next to the game (error %lu)", GetLastError());
+        return false;
+    }
+    Log(L"netplay: controller proxy installed for this game");
+    return true;
+}
+
+// Removes the proxy from next to the game (only REPAIN's). Fails quietly while the game still has it loaded.
+static void NetProxyRemove() {
+    if (!FileExists(P.proxyDll) || !IsRepainProxy(P.proxyDll)) return;
+    if (DeleteFileW(P.proxyDll.c_str())) Log(L"netplay: controller proxy removed (single player does not load it)");
 }
 
 // Leftovers of the last update: the renamed launcher and any interrupted download.
@@ -608,6 +686,8 @@ static void Play() {
         MessageBoxW(g.hwnd, L"PlayPain760.cmd is missing: extract REPAIN-760-1-programme.zip again.", L"REPAIN", MB_OK | MB_ICONERROR);
         return;
     }
+    RefreshLocal();
+    if (!CheckGameExe()) return;
     if (RunCmdAndWatch(P.playCmd, Busy::Game, false)) ShowWindow(g.hwnd, SW_MINIMIZE);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
@@ -718,9 +798,9 @@ static void OpenUrl(const std::wstring& url) {
 // scaled to the client area. Top to bottom: INSTALLED VERSION, the version, a status line (dot + text), the
 // progress while updating, the main pill button, smaller pills for the other actions, a row of chips.
 // ---------------------------------------------------------------------------------------------------------------
-enum ItemId { ID_NONE, ID_PLAY, ID_UPDATE, ID_CANCEL, ID_INSTALL, ID_DATA, ID_LOGS, ID_DISCORD, ID_NOTES, ID_RETRY };
+enum ItemId { ID_NONE, ID_PLAY, ID_UPDATE, ID_CANCEL, ID_INSTALL, ID_DATA, ID_LOGS, ID_DISCORD, ID_NOTES, ID_RETRY, ID_MULTI };
 enum ItemKind { PILL, PILL_SMALL, CHIP };
-enum Icon { ICON_NONE, ICON_PLAY, ICON_DOWNLOAD, ICON_DISC, ICON_FOLDER, ICON_DISCORD, ICON_REFRESH, ICON_NOTES, ICON_CANCEL };
+enum Icon { ICON_NONE, ICON_PLAY, ICON_DOWNLOAD, ICON_DISC, ICON_FOLDER, ICON_DISCORD, ICON_REFRESH, ICON_NOTES, ICON_CANCEL, ICON_NET };
 
 struct Item { int id; ItemKind kind; Icon icon; RectF r; std::wstring text; bool enabled; };
 
@@ -763,7 +843,13 @@ static Layout BuildLayout(int cw, int ch) {
 
     std::lock_guard<std::mutex> lock(g.mx);
     // one status line, the most relevant first
-    if (g.busy == Busy::Game) { L.status = L"PAIN is running..."; L.dot = kDotBlue; }
+    if (g.hosting) { L.status = netplay::HostStatus(); L.dot = kDotBlue; }
+    else if (g.busy == Busy::Game) { L.status = L"PAIN is running..."; L.dot = kDotBlue; }
+    else if (g.busy == Busy::Joined) {
+        L.status = (g.joinOpt.code.empty() ? L"Playing on " + g.net.joinAddress : L"Playing with code " + g.joinOpt.code) +
+                   L" (close the multiplayer window to stop)";
+        L.dot = kDotBlue;
+    }
     else if (g.busy == Busy::Installer) { L.status = g.installerLine; L.dot = kDotBlue; }
     else if (g.busy == Busy::Updating && g.dataMode) { L.status = L"Downloading the game data..."; L.dot = kDotBlue; }
     else if (g.busy == Busy::Updating) { L.status = L"Updating to " + Widen(g.latest.tag) + L"..."; L.dot = kDotOrange; }
@@ -801,6 +887,10 @@ static Layout BuildLayout(int cw, int ch) {
     else if (g.check == Check::Available) actions.push_back({ID_UPDATE, ICON_DOWNLOAD, L"UPDATE", idle});
     if (g.discOk && g.dataOk)
         actions.push_back({ID_PLAY, ICON_PLAY, g.busy == Busy::Game ? L"PLAYING..." : L"PLAY", idle});
+    // MULTIPLAYER: hosting needs the game, joining does not, so the pill is always there
+    actions.push_back({ID_MULTI, ICON_NET,
+                       g.busy == Busy::Joined ? L"JOINED..." : g.hosting ? L"HOSTING..." : L"MULTIPLAYER",
+                       idle && !g.hosting});
     for (size_t i = 0; i < actions.size(); ++i) {
         float h = i == 0 ? kPillH : kSmallH;
         items.push_back({actions[i].id, i == 0 ? PILL : PILL_SMALL, actions[i].icon, RectF(kX, y, kPillW, h),
@@ -921,6 +1011,12 @@ static void DrawIcon(Graphics& gr, Icon icon, float x, float y, float size, Colo
         gr.DrawLine(&pen, 8.5f, 8.f, 15.5f, 8.f);
         gr.DrawLine(&pen, 8.5f, 12.f, 15.5f, 12.f);
         gr.DrawLine(&pen, 8.5f, 16.f, 13.f, 16.f);
+        break;
+    case ICON_NET:  // two players
+        gr.DrawEllipse(&pen, 4.f, 4.f, 6.f, 6.f);
+        gr.DrawArc(&pen, 1.5f, 12.5f, 11.f, 14.f, 180.f, 180.f);
+        gr.DrawEllipse(&pen, 14.f, 4.f, 6.f, 6.f);
+        gr.DrawArc(&pen, 11.5f, 12.5f, 11.f, 14.f, 180.f, 180.f);
         break;
     case ICON_CANCEL:
         gr.DrawLine(&pen, 6.f, 6.f, 18.f, 18.f);
@@ -1111,9 +1207,101 @@ static Layout CurrentLayout() {
     return BuildLayout(std::max(1L, rc.right), std::max(1L, rc.bottom));
 }
 
+// MULTIPLAYER -------------------------------------------------------------------------------------------------------
+static void HostGame() {
+    std::wstring why;
+    if (!g.hostOpt.testSource && !NetProxyInstall(&why) &&
+        MessageBoxW(g.hwnd,
+                    (L"The controller proxy for the friends cannot be used: " + why +
+                     L". The players will see the game, but their controllers will not reach it. Extract the programme "
+                     L"zip again to get the file.\n\nHost anyway?").c_str(),
+                    L"REPAIN multiplayer", MB_YESNO | MB_ICONWARNING) != IDYES)
+        return;
+    std::wstring err;
+    if (!netplay::StartHost(g.hwnd, g.net, P.proxyDll, g.hostOpt, err)) {
+        Log(L"netplay: cannot host: %s", err.c_str());
+        NetProxyRemove();
+        if (!g.hostOpt.testSource) MessageBoxW(g.hwnd, err.c_str(), L"REPAIN multiplayer", MB_OK | MB_ICONERROR);
+        else PostQuitMessage(4);
+        return;
+    }
+    g.hosting = true;
+    if (g.hostOpt.testSource) { InvalidateRect(g.hwnd, nullptr, FALSE); return; }  // tests: no game
+    std::wstring code = netplay::HostCode();
+    if (!code.empty()) {
+        // the friends need the code before the game takes the screen: show it, and put it on the clipboard
+        bool copied = false;
+        if (OpenClipboard(g.hwnd)) {
+            EmptyClipboard();
+            size_t bytes = (code.size() + 1) * sizeof(wchar_t);
+            HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (mem) {
+                memcpy(GlobalLock(mem), code.c_str(), bytes);
+                GlobalUnlock(mem);
+                copied = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+                if (!copied) GlobalFree(mem);
+            }
+            CloseClipboard();
+        }
+        std::wstring msg = L"Your join code:\n\n        " + code + L"\n\n" +
+                           (copied ? L"It is on the clipboard: paste it to your friends (Discord, a message...).\n"
+                                   : L"Send it to your friends (Discord, a message...).\n") +
+                           L"They open MULTIPLAYER in their launcher, type the code and press Join with code.\n\n"
+                           L"The launcher's status line shows the code while you host. Press OK to start PAIN.";
+        if (!g.hostArg) MessageBoxW(g.hwnd, msg.c_str(), L"REPAIN multiplayer", MB_OK | MB_ICONINFORMATION);
+        // the code is not written to the log: players post their log when they ask for help
+    }
+    Play();
+    if (g.busy != Busy::Game) { netplay::StopHost(); g.hosting = false; NetProxyRemove(); }
+}
+
+static void JoinGame() {
+    std::wstring err;
+    if (!g.noShaders) g.joinOpt.shaders = g.net.shaders;
+    if (g.joinOpt.shaderDir.empty()) g.joinOpt.shaderDir = P.root + L"\\shaders";  // chain.txt, .hlsl (present.h)
+    if (!netplay::StartJoin(g.hwnd, g.net.joinAddress, g.net.joinPort, g.joinOpt, err)) {
+        g.joinOpt.code.clear();
+        Log(L"netplay: cannot join: %s", err.c_str());
+        if (!g.joinOpt.bot) MessageBoxW(g.hwnd, err.c_str(), L"REPAIN multiplayer", MB_OK | MB_ICONERROR);
+        if (!g.joinArg.empty()) {   // a join window from the command line (REPAIN-Join.exe too): nothing else to do
+            g.exitCode = 1;
+            DestroyWindow(g.hwnd);
+        }
+        return;
+    }
+    g.busy = Busy::Joined;
+    if (g.joinArg.empty()) ShowWindow(g.hwnd, SW_MINIMIZE);  // from the command line the launcher stays hidden
+}
+
+static void Multiplayer() {
+    if (g.busy != Busy::None) return;
+    std::wstring blocked;
+    if (!g.discOk || !g.dataOk)
+        blocked = L"To host, install the game first (INSTALL GAME and DOWNLOAD GAME DATA). To join, you do not need the game.";
+    else if (!FileExists(P.playCmd))
+        blocked = L"PlayPain760.cmd is missing: extract REPAIN-760-1-programme.zip again to host.";
+    else if (!FileExists(P.gameExe))
+        blocked = L"To host, this folder needs the built game (port\\build760\\PainRecomp.exe): use the folder you "
+                  L"extracted REPAIN-760-1-programme.zip to. To join, you do not need the game.";
+    netplay::Settings s = g.net;
+    int r = netplay::ShowDialog(g.hwnd, s, blocked);
+    if (!r) return;
+    g.net = s;
+    netplay::SaveSettings(P.stateFile, g.net);
+    if (r == 1) HostGame();
+    else {
+        g.joinOpt.code = r == 3 ? g.net.joinCode : std::wstring();
+        JoinGame();
+    }
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+static void NetLog(const wchar_t* line) { Log(L"%s", line); }
+
 static void Activate(int id) {
     switch (id) {
     case ID_PLAY: Play(); break;
+    case ID_MULTI: Multiplayer(); break;
     case ID_UPDATE: StartUpdate(); break;
     case ID_CANCEL: g.cancel = true; break;
     case ID_INSTALL: InstallGame(); break;
@@ -1213,6 +1401,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_TIMER:
         if (wp == TIMER_PROGRESS) InvalidateRect(h, nullptr, FALSE);
+        if (wp == 77) { KillTimer(h, 77); PostMessageW(h, WM_CLOSE, 0, 0); }  // --exit-after
         return 0;
 
     case WM_APP_CHECK_DONE: {
@@ -1254,6 +1443,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Log(L"%s exited with code %ld", kind == Busy::Game ? L"PlayPain760.cmd" : L"install_pain.ps1", (long)lp);
         g.busy = Busy::None;
         RefreshLocal();
+        if (kind == Busy::Game && g.hosting) {  // the game ended: the session ends with it
+            netplay::StopHost();
+            g.hosting = false;
+        }
+        if (kind == Busy::Game) NetProxyRemove();   // single player never loads the proxy
         if (kind == Busy::Game) {
             ShowWindow(h, SW_RESTORE);
             SetForegroundWindow(h);
@@ -1273,7 +1467,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
+    case netplay::WM_NET_CHANGED:
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case netplay::WM_NET_JOIN_CLOSED:
+        netplay::CloseJoin();
+        if (g.busy == Busy::Joined) g.busy = Busy::None;
+        if (!g.joinArg.empty()) {  // started as a join window (--join): it was the whole job
+            DestroyWindow(h);
+            return 0;
+        }
+        ShowWindow(h, SW_RESTORE);
+        SetForegroundWindow(h);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+
     case WM_CLOSE:
+        if (g.hosting && !g.hostOpt.testSource && MessageBoxW(h, L"You are hosting: closing the launcher disconnects the other players (PAIN keeps "
+                                        L"running for you). Quit?", L"REPAIN", MB_YESNO | MB_ICONQUESTION) != IDYES)
+            return 0;
         if (g.busy == Busy::Installer) {  // the hidden installer would go on alone, mounted image included
             MessageBoxW(h, L"The game is being installed: please wait until it finishes.", L"REPAIN", MB_OK | MB_ICONINFORMATION);
             return 0;
@@ -1288,10 +1500,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g.cancel = true;
             if (g.updateThread) WaitForSingleObject(g.updateThread, 3000);
         }
+        if (g.hosting) { netplay::StopHost(); g.hosting = false; }
+        if (netplay::Joined()) netplay::CloseJoin();
         DestroyWindow(h);
         return 0;
+    case WM_ENDSESSION:
+        // Windows logs off or shuts down: end the session now (the router's UPnP mapping is removed)
+        if (wp && g.hosting) {
+            netplay::StopHost();
+            g.hosting = false;
+            netplay::WaitHostStopped(4000);
+        }
+        return 0;
     case WM_DESTROY:
-        PostQuitMessage(0);
+        PostQuitMessage(g.exitCode);
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1319,8 +1541,11 @@ static FontFamily* PickFamily(std::initializer_list<const wchar_t*> names) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
-    // command line: --root <dir>, --auto-update, --install-from <image>, --quit-when-done
+    // command line: --root <dir>, --auto-update, --install-from <image>, --quit-when-done, MULTIPLAYER (see below)
     std::wstring rootOverride;
+    int portArg = 0;
+    bool noOnline = false;
+    bool openDialog = false;
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
@@ -1329,17 +1554,68 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--auto-update") g.autoUpdate = true;
         else if (a == L"--install-from" && i + 1 < argc) g.installFrom = argv[++i];
         else if (a == L"--quit-when-done") g.quitWhenDone = true;
+        else if (a == L"--host") g.hostArg = true;                         // MULTIPLAYER host with the saved settings
+        else if (a == L"--join" && i + 1 < argc) g.joinArg = argv[++i];     // MULTIPLAYER join <address[:port]>
+        else if (a == L"--join-code" && i + 1 < argc) { g.joinOpt.code = argv[++i]; g.joinArg = L"code"; }  // ... or a code
+        else if (a == L"--no-online") noOnline = true;                       // host without a join code
+        // MULTIPLAYER tests and several players on one PC (launcher\test\nettest.cpp, launcher\README.md)
+        else if (a == L"--port" && i + 1 < argc) portArg = _wtoi(argv[++i]);
+        else if (a == L"--test-source") g.hostOpt.testSource = true;
+        else if (a == L"--hide-host-pads") g.hostOpt.hideHostPads = true;
+        else if (a == L"--net-status" && i + 1 < argc) g.hostOpt.statusFile = argv[++i];
+        else if (a == L"--bot" && i + 1 < argc) g.joinOpt.bot = _wtoi(argv[++i]);
+        else if (a == L"--pad" && i + 1 < argc) g.joinOpt.pad = _wtoi(argv[++i]) - 1;  // controller 1..4
+        else if (a == L"--report" && i + 1 < argc) g.joinOpt.reportFile = argv[++i];
+        else if (a == L"--no-sound") g.joinOpt.sound = false;
+        else if (a == L"--bot-slow" && i + 1 < argc) g.joinOpt.slowMs = _wtoi(argv[++i]);
+        else if (a == L"--no-shaders") { g.noShaders = true; g.joinOpt.shaders = false; }
+        else if (a == L"--shaders-dir" && i + 1 < argc) g.joinOpt.shaderDir = argv[++i];
+        else if (a == L"--place" && i + 1 < argc) {  // x,y,width,height of the join window
+            int v[4] = {0, 0, 0, 0};
+            if (swscanf(argv[++i], L"%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]) == 4)
+                g.joinOpt.place = RECT{v[0], v[1], v[0] + v[2], v[1] + v[3]};
+        }
+        else if (a == L"--exit-after" && i + 1 < argc) g.exitAfter = _wtof(argv[++i]);
+        else if (a == L"--offline") g.offline = true;
+        else if (a == L"--multi-instance") g.multiInstance = true;
+        else if (a == L"--multiplayer-dialog") openDialog = true;  // tests: open the MULTIPLAYER dialog
     }
+    if (!g.joinArg.empty() || g.hostOpt.testSource) g.multiInstance = true;
+    if (g.joinOpt.bot) g.joinOpt.exitAfter = g.exitAfter;
     LocalFree(argv);
 
     InitPaths(rootOverride);
     CreateDirectoryW(P.work.c_str(), nullptr);
     LoadConfig();
     RefreshLocal();
+    netplay::SetLog(NetLog);
+    netplay::LoadSettings(P.stateFile, g.net);
+    if (portArg > 0 && portArg < 65536) g.net.port = g.net.joinPort = (uint16_t)portArg;
+    if (noOnline) g.net.online = false;
+#ifdef REPAIN_JOIN_APP
+    // REPAIN-Join.exe: only joins a friend's game. No game files, no update check, no launcher window: the
+    // MULTIPLAYER dialog (Host off), then the join window; closing the join window closes the program.
+    g.offline = true;
+    g.multiInstance = true;
+    if (g.joinArg.empty()) {
+        netplay::Settings s = g.net;
+        int r = netplay::ShowDialog(nullptr, s, L"This is REPAIN-Join: it only joins a friend's game. To host, use "
+                                                L"REPAIN.exe in the game folder.");
+        if (r != 2 && r != 3) return 0;
+        g.net = s;
+        netplay::SaveSettings(P.stateFile, g.net);
+        if (r == 3) {
+            g.joinOpt.code = g.net.joinCode;
+            g.joinArg = L"code";
+        } else {
+            g.joinArg = g.net.joinAddress + L":" + std::to_wstring(g.net.joinPort);
+        }
+    }
+#endif
 
-    // one launcher at a time: a second start brings the first one forward
-    HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\REPAIN-Launcher");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    // one launcher at a time: a second start brings the first one forward (join windows and test hosts excepted)
+    HANDLE single = g.multiInstance ? nullptr : CreateMutexW(nullptr, TRUE, L"Local\\REPAIN-Launcher");
+    if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(kClassName, nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -1350,6 +1626,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     Log(L"launcher started: root %s, installed %s, repo %s", P.root.c_str(),
         g.installed.empty() ? L"(no version.txt)" : g.installed.c_str(), g.repo.c_str());
     CleanupLeftovers();
+#ifndef REPAIN_JOIN_APP
+    if (!g.multiInstance) NetProxyRemove();   // left by a host session the launcher did not see end (closed, killed)
+#endif
 
     GdiplusStartupInput gsi;
     ULONG_PTR gdiToken = 0;
@@ -1387,11 +1666,33 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - wh) / 2;
     g.hwnd = CreateWindowExW(0, kClassName, L"RE:PAIN", style, x, y, ww, wh, nullptr, nullptr, inst, nullptr);
     if (!g.hwnd) return 1;
-    ShowWindow(g.hwnd, show);
-    UpdateWindow(g.hwnd);
+    if (g.joinArg.empty()) {  // a join window from the command line has no launcher window
+        ShowWindow(g.hwnd, show);
+        UpdateWindow(g.hwnd);
+    }
+    if (g.exitAfter > 0 && !g.joinOpt.bot) SetTimer(g.hwnd, 77, (UINT)(g.exitAfter * 1000.0), nullptr);
 
-    StartCheck();
+    if (!g.offline && g.joinArg.empty() && !g.hostOpt.testSource) StartCheck();
+    else {  // --offline, join windows, test hosts: no update check
+        g.check = Check::Failed;
+        g.checkError = L"off for this run";
+        InvalidateRect(g.hwnd, nullptr, FALSE);
+    }
     if (!g.installFrom.empty()) StartInstall(g.installFrom);  // tests: INSTALL GAME without the file dialog
+    if (!g.joinArg.empty()) {
+        std::wstring a = g.joinArg;
+        size_t c = a.rfind(L':');
+        if (c != std::wstring::npos && a.find(L':') == c && c + 1 < a.size()) {
+            int p = _wtoi(a.c_str() + c + 1);
+            if (p > 0 && p < 65536) { g.net.joinPort = (uint16_t)p; a.resize(c); }
+        }
+        if (g.joinOpt.code.empty()) g.net.joinAddress = a;
+        JoinGame();
+    } else if (g.hostArg && (g.hostOpt.testSource || (g.discOk && g.dataOk))) {
+        HostGame();
+    } else if (openDialog) {
+        Multiplayer();
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -1400,6 +1701,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     int code = (int)m.wParam;
     if (g.updateThread) WaitForSingleObject(g.updateThread, 3000);
+    // a session closing (StopHost runs on its own thread): let it say goodbye and remove the UPnP mapping
+    if (!netplay::WaitHostStopped(8000)) Log(L"netplay: the session was still closing when the launcher quit");
     Log(L"launcher closed (%d)", code);
 
     if (g.bgCache) DeleteObject(g.bgCache);

@@ -53,7 +53,12 @@ your folder): your game files, saves and settings are kept.
 - Every main-menu mode unlocked from the start (`PAIN_NO_UNLOCK=1` keeps the game's own rule).
 - The game's own progression and saves, as on the console (autosave when a level ends), and replays.
 - The 29 trophies, with a PS3-style notification and the **F2** list, in the game's language.
-- Local multiplayer, 2 to 4 players.
+- Local multiplayer, 2 to 4 players, also over the internet: **MULTIPLAYER** in the launcher. The host gets a
+  join code, friends type it: no port forwarding, and only someone with the code can join (the game traffic is
+  encrypted with keys from the code). They see (H.264 video) and hear the host's game and play as controllers 2 to 4
+  (`launcher\README.md`, *Multiplayer*). A friend who only joins needs one file: `REPAIN-Join.exe`. The host sees
+  each friend's ping, picture rate and bandwidth in a small panel over the game (Ctrl+Shift+N hides it). Single
+  player is unchanged: the controller proxy for the friends is used only while hosting.
 - **30 FPS mode: solid.** **60 FPS mode** (frame interpolation): not perfect yet, but very playable.
 - Texture replacements: `work\mods\textures.txt` (`<hash> <png>`; `PAIN_TEX_LIST=1` logs the hashes).
 

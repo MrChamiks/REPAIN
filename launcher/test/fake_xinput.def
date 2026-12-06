@@ -1,0 +1,11 @@
+; TEST ONLY (fake_xinput.cpp): installed as System32\xinput1_4.dll in a test environment (Wine/CI).
+LIBRARY xinput1_4
+EXPORTS
+    XInputGetState              @2
+    XInputSetState              @3
+    XInputGetCapabilities       @4
+    XInputEnable                @5
+    XInputGetBatteryInformation @7
+    XInputGetKeystroke          @8
+    XInputGetAudioDeviceIds     @10
+    XInputGetStateEx            @100 NONAME
