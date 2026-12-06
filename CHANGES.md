@@ -1,4 +1,4 @@
-# REPAIN fixes: PlayStation Move modes, F1/F2 on the pad, 165 Hz speed, PlayStation pads, FPS limit, per-controller prompts, depth-read fix, vibration setting
+# REPAIN fixes: PlayStation Move modes, F1/F2 on the pad, 165 Hz speed, PlayStation pads, FPS limit, per-controller prompts, depth-read fix, vibration setting, grey character fix
 
 Built on top of REPAIN `v0.760-2026.12.04` (ps3recomp `a6d76c8` + `patches/ps3recomp-pain.patch`).
 
@@ -193,10 +193,30 @@ direct reader) and SDL alike. Turning it on gives the old behaviour. The setting
 
 **Verified:** builds clean; the patch reproduces the SRC files.
 
+## 9. Grey character silhouette (`port/main.cpp`)
+
+For a few frames, mostly in flight and more when the PC is busy, the character showed as a flat grey shape (the
+colour pass's clear colour, 142,119,127). The WWS geometry jobs (job 203) skin the character once per pass. With one
+extra SecondSpurs lane they fell behind the next Havok step, so the depth prepass and the colour pass got two
+different poses, and the colour pass failed the depth test against the prepass's. The default is now
+`SPURS_EXTRA_SPUS=SecondSpurs:2,MainSpurs:2` (was `SecondSpurs:1`).
+
+**Verified:** Downtown FreePlay, 5 launches per session, counting frames with a flat patch of the clear colour in the
+game's own recorder output:
+
+| `SPURS_EXTRA_SPUS` | Grey frames per session |
+|---|---|
+| `SecondSpurs:0,MainSpurs:2` | 237, 101, 213, 125 |
+| `SecondSpurs:1,MainSpurs:2` (old default) | 0 to 53 |
+| `SecondSpurs:2,MainSpurs:2` (new default) | 0, 0, 0 |
+| `SecondSpurs:1,MainSpurs:0` | 5, 12, 5 |
+| old default, with 12 threads of CPU-load bursts | 149 |
+| new default, with the same load | 2 |
+
+Fewer Havok lanes alone did not help, so the render lanes are what matters. No FPS change seen (title bar ~27.6
+both ways). Under that heavy artificial load one 2-frame flash remained.
 ## Not changed
 
 - PAINball's ~0.4 s stop at each turn change and Museum FreePlay3's heavy frames: your notes already trace them
   to the game's Havok work (the main thread consuming job 203's events); there was no fix I could verify.
-- A known bug: for single frames (more when the PC stutters) the character can show as a flat grey shape at his
-  previous position. The lighting pass that frame is still the previous frame's; still being investigated.
 - Online play (no servers) and real Move hardware (it would need real camera tracking).

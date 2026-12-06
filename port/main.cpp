@@ -689,7 +689,13 @@ int main(int argc, char** argv)
     /* The extra lanes also pay off on a 4C/8T CPU, oversubscribed or not: PAIN_AFFINITY=FF (8 logical
      * processors), Downtown standing start, 3+3 runs: with them mean frame 34.6 ms, > 40 ms 6 %; without
      * (SPURS_EXTRA_SPUS=none) 37.4 ms, 31 % (29 Nov). So they stay on everywhere. */
-    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2");
+    /* REPAIN: SecondSpurs gets 2 extra lanes, not 1. With one, the WWS geometry jobs (job 203) that skin the
+     * character once per pass fell behind the next Havok step, so the depth prepass and the colour pass got two
+     * different poses: the colour pass failed the depth test and the clear colour (142,119,127) showed as a grey
+     * silhouette, mostly in flight and on a busy CPU. Downtown FreePlay, 5 launches per session, frames with a flat
+     * patch of the clear colour: SecondSpurs:0 101-237 (4 of 4 sessions), :1 0-53, :2 0 (3 of 3), :1 under CPU load
+     * 149, :2 under the same load 2. No FPS change seen. */
+    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:2,MainSpurs:2");
     /* One vertex-fetch worker instead of 3: the heavy view is CPU-saturated (8C/16T,
      * ~12 hot threads), and the two extra workers cost the SPU lanes and the main
      * thread more than they saved the walker. 07.60 Downtown standing start view, 3
