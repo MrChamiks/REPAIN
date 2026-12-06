@@ -11,6 +11,12 @@ if not exist "%~dp0game\disc\PS3_GAME\USRDIR\EBOOT.BIN" (
   call "%~dp0InstallPain.cmd"
   if not exist "%~dp0game\disc\PS3_GAME\USRDIR\EBOOT.BIN" exit /b 1
 )
+if not exist "%~dp0port\build760\PainRecomp.exe" (
+  echo The game program port\build760\PainRecomp.exe is missing: this folder has no built game.
+  echo Use the folder you extracted REPAIN-760-1-programme.zip to, or build the game ^(README.md, Building^).
+  echo The game program port\build760\PainRecomp.exe is missing. > "%~dp0work\last_run760.log"
+  exit /b 2
+)
 if not defined PS3_VERBOSE set PS3_VERBOSE=0
 cd /d "%~dp0work"
 :run

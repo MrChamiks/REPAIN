@@ -120,7 +120,7 @@ static std::wstring FormatBytes(int64_t b) {
 // Every path the launcher uses, from the game folder ("root").
 struct Paths {
     std::wstring root, exe, work, versionFile, stateFile, logFile, iniFile;
-    std::wstring discEboot, update760, update760Usrdir, playCmd, installerPs1, proxyDll;
+    std::wstring discEboot, update760, update760Usrdir, playCmd, installerPs1, proxyDll, gameExe;
 };
 static Paths P;
 
@@ -177,7 +177,8 @@ struct App {
     // local install
     std::wstring installed;  // version.txt, empty when missing
     bool discOk = false;   // game\disc\PS3_GAME\USRDIR\EBOOT.BIN
-    bool dataOk = false;   // game\update760\USRDIR
+    bool dataOk = false;   // game\update760\USRDIR with the data (not only edats\, which the source tree has)
+    bool exeOk = false;    // port\build760\PainRecomp.exe (missing in a source checkout that is not built)
 
     // update check / update -- written by workers under mx, read by the UI thread
     std::mutex mx;
@@ -238,7 +239,20 @@ static std::wstring ReadInstalledVersion() {
 static void RefreshLocal() {
     g.installed = ReadInstalledVersion();
     g.discOk = FileExists(P.discEboot);
-    g.dataOk = DirExists(P.update760Usrdir);
+    // the source tree (git) has USRDIR\edats only: the downloaded data adds UI\, Configurations\ ...
+    g.dataOk = DirExists(P.update760Usrdir) && DirExists(P.update760Usrdir + L"\\UI");
+    g.exeOk = FileExists(P.gameExe);
+}
+
+// PLAY / Host game in a folder without the game program (a source checkout that is not built): say why.
+static bool CheckGameExe() {
+    if (g.exeOk) return true;
+    MessageBoxW(g.hwnd,
+                (L"The game program is missing:\n" + P.gameExe +
+                 L"\n\nThis folder has no built game (it looks like the source code from git). To play, use the folder "
+                 L"you extracted REPAIN-760-1-programme.zip to, or build the game first (README.md, Building).").c_str(),
+                L"REPAIN", MB_OK | MB_ICONERROR);
+    return false;
 }
 
 static int64_t StateUpdateZipSize() {
@@ -307,6 +321,7 @@ static void InitPaths(const std::wstring& rootOverride) {
     P.installerPs1 = P.root + L"\\installer\\install_pain.ps1";
     P.playCmd = P.root + L"\\PlayPain760.cmd";
     P.proxyDll = P.root + L"\\port\\build760\\xinput1_4.dll";  // netplay: the friends' controllers
+    P.gameExe = P.root + L"\\port\\build760\\PainRecomp.exe";
 }
 
 // Leftovers of the last update: the renamed launcher and any interrupted download.
@@ -621,6 +636,8 @@ static void Play() {
         MessageBoxW(g.hwnd, L"PlayPain760.cmd is missing: extract REPAIN-760-1-programme.zip again.", L"REPAIN", MB_OK | MB_ICONERROR);
         return;
     }
+    RefreshLocal();
+    if (!CheckGameExe()) return;
     if (RunCmdAndWatch(P.playCmd, Busy::Game, false)) ShowWindow(g.hwnd, SW_MINIMIZE);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
@@ -1205,6 +1222,9 @@ static void Multiplayer() {
         blocked = L"To host, install the game first (INSTALL GAME and DOWNLOAD GAME DATA). To join, you do not need the game.";
     else if (!FileExists(P.playCmd))
         blocked = L"PlayPain760.cmd is missing: extract REPAIN-760-1-programme.zip again to host.";
+    else if (!FileExists(P.gameExe))
+        blocked = L"To host, this folder needs the built game (port\\build760\\PainRecomp.exe): use the folder you "
+                  L"extracted REPAIN-760-1-programme.zip to. To join, you do not need the game.";
     netplay::Settings s = g.net;
     int r = netplay::ShowDialog(g.hwnd, s, blocked);
     if (!r) return;
