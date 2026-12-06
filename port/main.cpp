@@ -228,7 +228,10 @@ static DWORD WINAPI vblank_clock(LPVOID)
       if (SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &ti)) && ti.rateRefresh.uiDenominator) {
           const double disp = (double)ti.rateRefresh.uiNumerator / ti.rateRefresh.uiDenominator;
           const double n = floor(disp / 60.0 + 0.5);
-          if (n >= 1.0 && disp / n > 50.0 && disp / n < 65.0) hz = disp / n;
+          /* Only a panel close to a whole multiple of 60 Hz (60, 120, 180, 240...; others keep 59.94). A 165 Hz
+           * panel gave 165 / 3 = 55 Hz, and PAIN's limiter (a frame every second beat) then ran the
+           * whole game at 27.5 FPS, 8 % slow; 155-195 Hz panels all landed in the old 50-65 window. */
+          if (n >= 1.0 && fabs(disp / n - 60.0) < 1.0) hz = disp / n;
           fprintf(stderr, "[vblank] display %.3f Hz -> guest beat %.3f Hz\n", disp, hz);
       } }
     { const char* e = getenv("VBLANK_HZ"); if (e && atof(e) > 1.0) hz = atof(e); }
@@ -271,8 +274,9 @@ static DWORD WINAPI vblank_clock(LPVOID)
                 && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) {
                 double disp = dm.dmDisplayFrequency;
                 if (dm.dmDisplayFrequency % 60 == 59) disp = (disp + 1.0) * 1000.0 / 1001.0;   /* 59 = 59.94 */
-                const double n = floor(disp / 60.0 + 0.5), want = n >= 1.0 ? disp / n : hz;
-                if (want > 50.0 && want < 65.0 && fabs(want - hz) > 0.5) {
+                const double n = floor(disp / 60.0 + 0.5);
+                const double want = (n >= 1.0 && fabs(disp / n - 60.0) < 1.0) ? disp / n : 60000.0 / 1001.0;
+                if (fabs(want - hz) > 0.5) {
                     fprintf(stderr, "[vblank] window on %s (%u Hz): guest beat %.3f -> %.3f Hz\n", mi.szDevice,
                             (unsigned)dm.dmDisplayFrequency, hz, want);
                     hz = want; period = (double)f.QuadPart / hz;
@@ -702,12 +706,16 @@ int main(int argc, char** argv)
      * newer format it misreads (it asked for edats named after localized strings and
      * listed a single theme). Their content needs the 07.60 EBOOT lifted. */
 #ifdef PAIN_0760
-    /* The 07.60 build runs on the update data, and its Move modes probe the PlayStation Eye:
-     * report none (the runtime's virtual camera would otherwise serve a test pattern). */
+    /* The 07.60 build runs on the update data, and its Move modes probe the PlayStation Eye.
+     * REPAIN emulates a Move on the mouse (libs/hardware/cellGem.c, "move=" in the settings, F1):
+     * the virtual camera is attached, serving a plain dark frame (no test pattern), since the
+     * game tracks the Move through it; with no Move connected the levels play as before (the
+     * camera alone changes nothing). move=0 reports no camera, as before. */
     if (!getenv("PS3_BDVD_OVERLAY")) _putenv("PS3_BDVD_OVERLAY=../game/update760/USRDIR");
     /* 07.60 installs CacheData.pak onto its USRDIR: keep those writes out of the disc tree and the overlay. */
     if (!getenv("PS3_BDVD_WRITES")) _putenv("PS3_BDVD_WRITES=../game/update760_install");
-    if (!getenv("PS3_CAMERA")) _putenv("PS3_CAMERA=0");
+    if (!getenv("PS3_CAMERA")) _putenv(rsx_setting_int("move", 1) ? "PS3_CAMERA=1" : "PS3_CAMERA=0");
+    if (!getenv("PS3_CAMERA_PATTERN")) _putenv("PS3_CAMERA_PATTERN=0");
     /* game\EBOOT_0760.ELF sits outside the disc tree: mount the disc explicitly. */
     if (!getenv("PS3_VFS_ROOT")) _putenv("PS3_VFS_ROOT=../game/disc");
     /* The CACHE partition (/dev_hdd1, cellSysCacheMount 'PAINV1') must be a writable host dir: without it

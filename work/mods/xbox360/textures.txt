@@ -1,0 +1,19 @@
+# Shown instead of the game's PlayStation 3 textures while an Xbox 360 pad (anything not here comes from ..\xbox) is the controller in use (cellPad g_pad_model).
+# Made by work/pad_prompts/pad_prompts.py from the game's own textures. <hash> <png>
+7FB8748F menu_Back_56.png
+7C854887 menu_Back_78.png
+9BFF1A09 menu_Start_61.png
+AFA7BBDF tip_start.png
+D4086AC5 tip_resetScene.png
+E4A6FD6B controller.png
+E2CE4CF5 controller_icon.png
+# callout <DS3 x> <DS3 y> <x> <y>
+callout 62.0 124.0 127.0 103.9
+callout 277.0 124.0 252.1 54.0
+callout 283.0 96.0 252.1 33.1
+callout 278.0 152.0 252.1 75.9
+callout 118.0 179.0 88.9 53.1
+callout 224.0 181.0 211.1 103.0
+callout 137.0 110.0 143.1 55.9
+callout 64.0 26.0 96.9 10.0
+callout 276.0 26.0 243.1 7.8

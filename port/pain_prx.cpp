@@ -35,6 +35,7 @@ extern "C" uint8_t*    vm_base;
 extern "C" const char* ppu_vfs_root;
 extern "C" void        edat_add_klicensee(const uint8_t klic[16]);
 extern "C" uint32_t    vm_read32(uint64_t a);
+extern "C" void        ps3_gem_level_state(int loaded);   /* cellGem.c: Move on Auto follows the level */
 extern "C" void        ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*));
 extern "C" void        ps3_hle_call(uint32_t nid, ppu_context* ctx);
 extern "C" void        ppu_register_function(uint64_t addr, void (*fn)(ppu_context*));
@@ -208,6 +209,7 @@ static int load_module(int idx)
     fprintf(stderr, "[pain-prx] loaded %s (%u funcs, %u/%u imports bridged)\n",
             d->key, r.funcs_registered, patched, d->import_count);
     s_loaded = idx;
+    ps3_gem_level_state(1);   /* Move on Auto: this level's answer again (a restart reloads the script) */
     return 1;
 }
 
@@ -260,7 +262,7 @@ static void hle_sys_prx_stop_module(ppu_context* ctx)  { call_module_entry(ctx, 
 static void hle_sys_prx_unload_module(ppu_context* ctx)
 {
     /* The image stays resident until the next load replaces it. */
-    if (id_to_index(ctx->gpr[3]) >= 0) s_loaded = -1;
+    if (id_to_index(ctx->gpr[3]) >= 0) { s_loaded = -1; ps3_gem_level_state(0); }   /* left the level: Move on Auto off */
     ctx->gpr[3] = 0;
 }
 
@@ -343,6 +345,12 @@ static void pain_save_hook(const char*, const char* name, int, void* buf, uint32
 extern "C" int (*g_rsx_tex_replace)(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
                                     uint8_t** rgba);
 extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+extern "C" int (*g_rsx_tex_replace_set)(int set, uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
+                                        uint8_t** rgba);
+extern "C" int pain_tex_replace_set(int set, uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+/* The CONTROLLER page's callout lines moved onto a set's own picture (pain_mods.cpp: "callout" lines). */
+extern "C" int (*g_rsx_callouts)(int set, const float** pts);
+extern "C" int pain_callouts(int set, const float** pts);
 /* Trophy icons for the overlay's F2 list (pain_mods.cpp). */
 extern "C" int (*g_rsx_png_decode)(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
 extern "C" int pain_png_decode(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
@@ -351,6 +359,8 @@ extern "C" void pain_prx_register_hle(void)
 {
     if (!getenv("PAIN_NO_UNLOCK")) g_savedata_file_hook = pain_save_hook;
     g_rsx_tex_replace = pain_tex_replace;
+    g_rsx_tex_replace_set = pain_tex_replace_set;     /* per-controller prompts + pictures (mods\\xbox, ...) */
+    g_rsx_callouts = pain_callouts;                   /* ... and the CONTROLLER page's lines on those pictures */
     g_rsx_png_decode = pain_png_decode;
     /* The game's klicensee (work/find_klic.py, in the EBOOT at file offset 0x75000c): 07.60 opens its
      * free (license 3) EDATs before its first sceNpDrmIsAvailable call, so hand it to the EDAT reader now. */
