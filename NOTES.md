@@ -2358,3 +2358,62 @@ when the number of reads matters.
   SecondSpurs:1 26.8 / 18.3 / 25.5. Kept as the default everywhere.
 - Depth snapshot (ZTEX_SNAP_STATS=1 counts copies): 0 copies in Downtown standing and in 3 min of Amusement
   Park launches at x4.
+
+## 5 Dec 2026 -- MULTIPLAYER over the internet without port forwarding, H.264
+
+- **Join codes** (`launcher/src/p2p.cpp`, `rendezvous.cpp`): rendezvous on free public MQTT brokers over wss
+  (HiveMQ 8884, EMQX 8084, Mosquitto 8081, Eclipse 443; all at once), key = PBKDF2-SHA256(code, 20000), topic =
+  hash of the key, messages AES-256-GCM. Candidates: LAN IPv4, global IPv6, STUN-reflexive (Google, Cloudflare),
+  UPnP-mapped (own SSDP + SOAP). Hello/ack punch packets to all candidates from both sides every 150 ms for 12 s;
+  the first address that answers carries KCP (MTU 1200). Measured under Wine on one PC: join in 0.13 s, 2 bots at
+  30 FPS with 0 broken frames.
+- **H.264** (`video.cpp`): one Media Foundation encoder per player in its writer thread, fed only the pictures it
+  sends (no broken references when a slow link skips); hardware async MFT first, then the software one, then JPEG.
+  CBR, low latency, no B frames, GOP 2 s, forced key frame on start and on the player's KEY request. Wine has an
+  H.264 decoder but no encoder: the player path was checked with x264 pictures; the encoder path needs Windows
+  (`video_test.exe`).
+
+## 6 Dec 2026 -- MULTIPLAYER: real session, then the review's security and single-player points
+
+- **A real session** (host + LAN player + 2 internet players, ~1.5 h): join code and UPnP worked, NVIDIA H.264
+  encoder, ~24 FPS per player (capture-limited), encode 10-21 ms. KCP's congestion window (Reno-like, from 2
+  packets, halved on loss) held a 6 Mbit/s picture to ~0.5 Mbit/s on an 80 ms path (2 FPS): now `nodelay(1,5,2,1)`
+  with no congestion window, send window 384, and the video writer skips a picture while ~150 ms of data is
+  unacknowledged (`Stream::Backlog`), the bitrate dropping when it must skip.
+- **Review (MrChamiks), fixed:**
+  - *Join code mode opened a TCP port anyone could join*: with a code, no TCP port is opened at all; players come
+    only through the code. By address (code off), the TCP port stays, and the dialog says that anyone who can reach
+    it can join, like a LAN game. `repain_nettest online` checks that the port is closed.
+  - *UDP game traffic in clear, from any address*: every session packet (hello, ack, KCP, bye) is now
+    `A5 t conv seq AES-256-GCM(data) tag`, under a session key = HMAC-SHA256(code key, "REPAIN session v1" | player
+    random | host random | conv). The two random numbers travel only inside the encrypted rendezvous messages, so
+    an on-path observer (who sees conv and the old clear token) learns nothing. Directional nonces ('H' / 'J' +
+    64-bit counter), a 1024-packet replay window, and packets only from addresses a sealed hello / ack came from.
+    `p2p_test`: SessionCryptoSelfTest (tampered, replayed, wrong direction, other code's key, older than the window:
+    all refused) and 4 MB each way while ~7000-22000 junk packets per run hit the host's port, also at 5 % loss /
+    40 ms delay.
+  - *Rendezvous replays*: a join carries its time (refused outside +-10 min) and a 16-byte random; the host
+    ignores a nonce whose join ended (kept 15 min) and takes at most 16 pending joins; the answer repeats the
+    join's nonce and time, and the player checks both.
+  - *UPnP permanent lease*: never asked any more. 30-minute lease, renewed every 10 minutes, removed when the
+    session ends and on WM_ENDSESSION; a router that refuses a limited lease means no UPnP.
+  - *Unbounded handshake threads*: at most 4 at once (more connections closed at once); thread creation failures
+    caught (no std::terminate).
+  - *p->reader / p->writer race with ReapPeer*: the threads start under the peer's lock and the peer is marked
+    `ready` only then; the service thread and StopHost reap only ready peers. A handshake that fails after taking a
+    slot gives it back itself.
+  - *KcpCore::rbuf unbounded*: at most 1 MB unread; the rest waits in KCP, whose receive window then holds the
+    sender back. `p2p_test`: 8 MB after the player stops reading for 2 s, nothing lost.
+  - *StopHost froze the window*: it now runs on its own thread; StartHost waits up to 10 s for an old session,
+    the launcher waits up to 8 s at exit so the UPnP mapping goes.
+  - *--join with a bad code left an invisible process*: it now exits with code 1.
+  - *Join code in the log*: no longer written.
+  - *Single player*: the proxy is shipped in `port\netplay` and copied next to PainRecomp.exe only when the
+    launcher starts the game to host; removed when that game ends, and at the next launcher start (an older
+    release's `port\build760\xinput1_4.dll` too: any file that exports RepainProxyInfo; another xinput1_4.dll is
+    never touched). Test tools are no longer in the release. The PlayStation controller reader (pspad) is out of
+    this branch: PR #8 / #11 read PS pads in the game; the proxy now forwards ordinal 108
+    (XInputGetCapabilitiesEx) so that code sees the real pads' ids while hosting (remote players: 045E:028E).
+- Checked under Wine: `repain_nettest auto` 31/31, `repain_nettest online --players 2` 9/9, `p2p_test` all, the
+  proxy installed / removed around a stand-in game, a foreign xinput1_4.dll kept, the handshake cap, `--join-code`
+  with a bad code exits 1. Not checked: a real pair of NATs since the change, Windows itself.

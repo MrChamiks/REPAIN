@@ -1,0 +1,7 @@
+# RE:PAIN multiplayer: the join window's picture shaders, applied in this order (F2 in the window: on / off).
+# One pass per line: a built-in (fxaa, sharpen, light) or a .hlsl file in this folder. '#' starts a comment.
+# Without this file the chain is: fxaa, sharpen. See README.txt to write your own.
+fxaa
+sharpen
+# light                 local contrast + more colour in dull areas (a picture effect, not the game's lighting)
+# example_vignette.hlsl an example of your own shader
