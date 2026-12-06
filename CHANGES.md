@@ -1,4 +1,4 @@
-# REPAIN fixes: PlayStation Move modes, F1/F2 on the pad, 165 Hz speed, PlayStation pads, FPS limit, per-controller prompts, depth-read fix
+# REPAIN fixes: PlayStation Move modes, F1/F2 on the pad, 165 Hz speed, PlayStation pads, FPS limit, per-controller prompts, depth-read fix, vibration setting
 
 Built on top of REPAIN `v0.760-2026.12.04` (ps3recomp `a6d76c8` + `patches/ps3recomp-pain.patch`).
 
@@ -184,6 +184,14 @@ it out of date. Zetas sampled while not bound are unchanged. `ZTEX_SELF_LIVE=1` 
 
 **Verified:** gameplay runs look the same as before (Downtown FreePlay, launches, landings). It is a correctness fix;
 it does not change a visible bug we know of.
+
+## 8. Vibration setting, off by default (`libs/input/cellPad.c`, `libs/video/rsx_d3d12_backend.c`)
+
+New F1 row **Vibration** (Yes / No, saved as `rumble=` in `repain_settings.ini`, default **No**). While it is off,
+`cellPadSetActDirect` sends every request as both motors stopped, for Xbox pads (XInput), PlayStation pads (the
+direct reader) and SDL alike. Turning it on gives the old behaviour. The settings panel is 40 px taller for the row.
+
+**Verified:** builds clean; the patch reproduces the SRC files.
 
 ## Not changed
 

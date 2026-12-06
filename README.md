@@ -32,7 +32,7 @@ Controls: an Xbox pad, a PlayStation pad (DualSense, DualSense Edge or DualShock
 DualShock 3, see below), or the keyboard: arrows = d-pad, Z / X / A / S = cross / circle / square / triangle,
 Q / W = L1 / R1, 1 / 2 = L2 / R2, Enter = START, Tab = SELECT.
 
-PlayStation pads are read directly, with no Steam or DS4Windows needed, and they rumble. Create / Share (or a touchpad
+PlayStation pads are read directly, with no Steam or DS4Windows needed, and can rumble (F1 Vibration, off by default). Create / Share (or a touchpad
 click) is SELECT, Options is START. A DualShock 3 over USB is started by the game itself (it sends the pad the
 start-up requests Windows' own driver never does), which may be enough with no driver at all; if it stays silent,
 or for Bluetooth, install the driver in `drivers\DsHidMini (DualShock 3)` ([DsHidMini](https://github.com/nefarius/DsHidMini))
@@ -57,10 +57,11 @@ keeps one set.
 PlayStation Move modes (CrateShoot, MOVEDarts, Skeet, Bombshell, SuckMode, the ...MOVE challenges) use the mouse as
 the Move: point with the cursor, left button = T, right button = MOVE, middle = cross, side buttons = circle / square.
 On the Move calibration screen hold the left and right buttons together. The Move is connected only in Move levels
-(F1 setting: Auto / Always / Off).
+(F1 setting: Auto / Always / Off). If a Move mode asks you to connect the motion controller (PAINdemonium on the
+Move, for one), set it to Always while you play it.
 
 **F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync,
-borderless window (also **Alt+Enter**), FPS counter, FPS limit (10 to 25), game language (English, Français, Deutsch, Español, Italiano), PlayStation Move (mouse). **F2**
+borderless window (also **Alt+Enter**), FPS counter, FPS limit (10 to 25), game language (English, Français, Deutsch, Español, Italiano), PlayStation Move (mouse), vibration (off by default). **F2**
 opens the trophy list. PAIN moves its world one step per frame, so an FPS limit below 30 also slows the game down
 (15 FPS = half speed); the panel shows the resulting speed.
 
