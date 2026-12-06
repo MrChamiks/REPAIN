@@ -28,15 +28,35 @@ Without the launcher: extract both release zips into the same folder, run `Insta
 
 Requirements: Windows 10 or 11 64-bit, a DirectX 12 GPU, about 5 GB of free space.
 
-Controls: an XInput (Xbox) pad, or the keyboard: arrows = d-pad, Z / X / A / S = cross / circle / square / triangle,
+Controls: an Xbox pad, a PlayStation pad (DualSense, DualSense Edge or DualShock 4, over USB or Bluetooth; a
+DualShock 3, see below), or the keyboard: arrows = d-pad, Z / X / A / S = cross / circle / square / triangle,
 Q / W = L1 / R1, 1 / 2 = L2 / R2, Enter = START, Tab = SELECT.
 
-The game's own button prompts and the controller picture on the pause menu's CONTROLLER page follow the Xbox pad in
+PlayStation pads are read directly, with no Steam or DS4Windows needed, and rumble like Xbox pads (F1 Vibration).
+Create / Share (or a touchpad click) is SELECT, Options is START. F1 "PlayStation pads": **Auto** (the default) reads
+them only while no Xbox-style pad is connected, so a pad that Steam Input, DS4Windows or an XInput proxy already turns
+into an Xbox pad is not seen twice; **Always** reads them next to Xbox pads (use HidHide or turn Steam Input off for that
+pad); **Off**.
+
+A DualShock 3 over USB is started by the game itself (it sends the pad the start-up requests Windows' own driver never
+does), which may be enough with no driver at all. If it stays silent, or for Bluetooth, install
+[DsHidMini](https://github.com/nefarius/DsHidMini) (official releases:
+https://github.com/nefarius/DsHidMini/releases):
+1. Run the DsHidMini installer (.msi, admin rights) and restart if asked.
+2. Plug the DualShock 3 in with a USB cable.
+3. In the DsHidMini configuration tool (Start menu), choose the **SXS** or **SDF** mode and apply it: those pass the
+   pressure-sensitive buttons to the game (the DS4Windows and XInput modes work too, as an Xbox-style pad).
+4. Start REPAIN: the log (`work\last_run760.log`) shows "[cellPad] DualShock 3 connected".
+For Bluetooth DsHidMini also needs its BthPS3 driver (https://docs.nefarius.at/projects/DsHidMini/).
+
+The game's own button prompts and the controller picture on the pause menu's CONTROLLER page follow the pad in
 use:
 - Xbox One / Series: A / B / X / Y for Cross / Circle / Square / Triangle, LB / RB, LT / RT, LS / RS, View / Menu, in
   the menus, the HUD and the tutorial tooltips, and an Xbox One pad on the CONTROLLER page.
 - Xbox 360: the same with Back / Start, and a 360 pad. (360 or One is told from the pad's USB id.)
-- Keyboard: the game's own.
+- DualShock 4: Share / Options instead of Select / Start, and a DualShock 4.
+- DualSense: Create / Options, and a DualSense.
+- DualShock 3 or keyboard: the game's own.
 
 They are texture sets in `work\mods\xbox`, `xbox360`, `ps4` and `ps5`, made from the game's textures by
 `work\pad_prompts\pad_prompts.py` (the controller pictures from the photos in `work\pad_prompts\photos`, cut out and
@@ -51,11 +71,12 @@ Move, for one), set it to Always while you play it.
 
 **F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync,
 borderless window (also **Alt+Enter**), FPS counter, FPS limit (10 to 25), game language (English, Français, Deutsch,
-Español, Italiano), PlayStation Move (mouse). **F2** opens the trophy list. PAIN moves its world one step per frame, so
+Español, Italiano), PlayStation Move (mouse), vibration (on by default), PlayStation pads (Auto). **F2** opens the trophy list. PAIN moves its world one step per frame, so
 an FPS limit below 30 also slows the game down (15 FPS = half speed); the panel shows the resulting speed.
 
 On an Xbox pad **View + Menu** opens the settings and **View + Y** the trophies; in the panel the d-pad moves, A changes
-a setting, B closes, LB / RB change page.
+a setting, B closes, LB / RB change page. On a PlayStation pad: the **PS button** (or Select + Start), **Select +
+Triangle**, Cross, Circle, L1 / R1. The panel's hints follow the controller you are using.
 
 | What | Where |
 |---|---|

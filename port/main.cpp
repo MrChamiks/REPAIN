@@ -296,7 +296,7 @@ static DWORD WINAPI vblank_clock(LPVOID)
  * view measured 22 or 27 FPS from one run to the next. A soft hint
  * (SetThreadIdealProcessor), not an affinity mask. Slots: 0 main PPU thread,
  * 1-3 SecondSpurs lanes (job 203), 4 RSX frame clock, 5 D3D replay, 6-8
- * MainSpurs lanes, 9 ThirdSpurs. Logical CPUs 2k/2k+1 are taken to be SMT
+ * MainSpurs lanes, 9 ThirdSpurs, 10+ SecondSpurs lanes past the third. Logical CPUs 2k/2k+1 are taken to be SMT
  * siblings (Windows numbers them that way). */
 /* PAIN_MAIN_CORE=2: the last physical core (highest CoreIndex) for the calling thread alone. The process default
  * CPU set (every thread without a set of its own, the ones created later included) is all the other CPUs. */
@@ -334,9 +334,25 @@ extern "C" void pain_thread_place(int slot)
     static int on = -1;
     if (on < 0) { const char* e = getenv("PAIN_PLACE"); on = !(e && *e == '0'); }
     if (!on || slot < 0) return;
-    const DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    /* A process limited to fewer logical CPUs (PAIN_AFFINITY, or a launcher's affinity) places its threads
+     * as on a machine that size, so PAIN_AFFINITY=FF reproduces a 4C/8T layout (contiguous masks). */
+    { DWORD_PTR pm = 0, sm = 0;
+      if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm) && pm && pm != sm) {
+          DWORD c = 0; for (DWORD_PTR m = pm; m; m &= m - 1) c++;
+          if (c < n) n = c;
+      } }
     if (n < 4) return;
     const DWORD cores = (n >= 8 && !(n & 1)) ? n / 2 : n, step = cores == n ? 1 : 2;
+    /* Slots 10 and up (the SecondSpurs lanes past the third, cellSpurs.c) never share the main PPU thread's
+     * core (slot 0) or the frame clock's (slot 4): they wrap over the other cores. Plain "slot % cores"
+     * put a 4th job-203 lane on slot 4's core on 6C/12T and 8C/16T, and on slot 0's on 4C/8T. */
+    if (slot >= 10) {
+        DWORD c = (DWORD)slot % cores;
+        for (DWORD k = 0; k < cores && (c == 0 || c == 4 % cores); k++) c = (c + 1) % cores;
+        SetThreadIdealProcessor(GetCurrentThread(), c * step);
+        return;
+    }
     /* More slots than cores (the extra SPURS lanes: MainSpurs 6.., ThirdSpurs 9..):
      * slot % cores wraps slot 8 onto the main thread's own logical CPU and slot 9
      * onto the first job-203 lane's. PAIN_PLACE_OVF=1: overflow slots take the SMT
@@ -689,7 +705,13 @@ int main(int argc, char** argv)
     /* The extra lanes also pay off on a 4C/8T CPU, oversubscribed or not: PAIN_AFFINITY=FF (8 logical
      * processors), Downtown standing start, 3+3 runs: with them mean frame 34.6 ms, > 40 ms 6 %; without
      * (SPURS_EXTRA_SPUS=none) 37.4 ms, 31 % (29 Nov). So they stay on everywhere. */
-    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:1,MainSpurs:2");
+    /* REPAIN: SecondSpurs gets 2 extra lanes, not 1. With one, the WWS geometry jobs (job 203) that skin the
+     * character once per pass fell behind the next Havok step, so the depth prepass and the colour pass got two
+     * different poses: the colour pass failed the depth test and the clear colour (142,119,127) showed as a grey
+     * silhouette, mostly in flight and on a busy CPU. Downtown FreePlay, 5 launches per session, frames with a flat
+     * patch of the clear colour: SecondSpurs:0 101-237 (4 of 4 sessions), :1 0-53, :2 0 (3 of 3), :1 under CPU load
+     * 149, :2 under the same load 2. No FPS change seen. */
+    if (!getenv("SPURS_EXTRA_SPUS")) _putenv("SPURS_EXTRA_SPUS=SecondSpurs:2,MainSpurs:2");
     /* One vertex-fetch worker instead of 3: the heavy view is CPU-saturated (8C/16T,
      * ~12 hot threads), and the two extra workers cost the SPU lanes and the main
      * thread more than they saved the walker. 07.60 Downtown standing start view, 3
