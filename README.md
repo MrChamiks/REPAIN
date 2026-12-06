@@ -31,8 +31,31 @@ Requirements: Windows 10 or 11 64-bit, a DirectX 12 GPU, about 5 GB of free spac
 Controls: an XInput (Xbox) pad, or the keyboard: arrows = d-pad, Z / X / A / S = cross / circle / square / triangle,
 Q / W = L1 / R1, 1 / 2 = L2 / R2, Enter = START, Tab = SELECT.
 
+The game's own button prompts and the controller picture on the pause menu's CONTROLLER page follow the Xbox pad in
+use:
+- Xbox One / Series: A / B / X / Y for Cross / Circle / Square / Triangle, LB / RB, LT / RT, LS / RS, View / Menu, in
+  the menus, the HUD and the tutorial tooltips, and an Xbox One pad on the CONTROLLER page.
+- Xbox 360: the same with Back / Start, and a 360 pad. (360 or One is told from the pad's USB id.)
+- Keyboard: the game's own.
+
+They are texture sets in `work\mods\xbox`, `xbox360`, `ps4` and `ps5`, made from the game's textures by
+`work\pad_prompts\pad_prompts.py` (the controller pictures from the photos in `work\pad_prompts\photos`, cut out and
+scaled by `pad_photos.py`, never stretched; the CONTROLLER page's callout lines are moved onto each picture's buttons).
+`PAD_PROMPTS=xbox`, `xbox360`, `ps` (the PS3's), `ps4` or `ps5` keeps one set.
+
+PlayStation Move modes (CrateShoot, MOVEDarts, Skeet, Bombshell, SuckMode, the ...MOVE challenges) use the mouse as
+the Move: point with the cursor, left button = T, right button = MOVE, middle = cross, side buttons = circle / square.
+On the Move calibration screen hold the left and right buttons together. The Move is connected only in Move levels
+(F1 setting: Auto / Always / Off). If a Move mode asks you to connect the motion controller (PAINdemonium on the
+Move, for one), set it to Always while you play it.
+
 **F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync,
-borderless window (also **Alt+Enter**), FPS counter, game language (English, Français, Deutsch, Español, Italiano). **F2** opens the trophy list.
+borderless window (also **Alt+Enter**), FPS counter, FPS limit (10 to 25), game language (English, Français, Deutsch,
+Español, Italiano), PlayStation Move (mouse). **F2** opens the trophy list. PAIN moves its world one step per frame, so
+an FPS limit below 30 also slows the game down (15 FPS = half speed); the panel shows the resulting speed.
+
+On an Xbox pad **View + Menu** opens the settings and **View + Y** the trophies; in the panel the d-pad moves, A changes
+a setting, B closes, LB / RB change page.
 
 | What | Where |
 |---|---|
@@ -58,9 +81,7 @@ your folder): your game files, saves and settings are kept.
 - Texture replacements: `work\mods\textures.txt` (`<hash> <png>`; `PAIN_TEX_LIST=1` logs the hashes).
 
 ### Known issues
-- PlayStation Move modes need a Move controller: not playable.
 - Online play is closed (no PSN servers).
-- F1 and F2 work from the keyboard only.
 - PAINball stops for ~0.4 s at each turn change, and Museum FreePlay3 has heavier frames: both come from the game's
   own code (Havok physics), not from the renderer.
 
