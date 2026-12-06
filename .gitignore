@@ -33,6 +33,7 @@
 !/work/tests/
 !/work/recompiled760/
 !/work/mods/
+!/work/pad_prompts/
 # the user's DLC licences: .rap exported from their PS3, the RIF keys made from them, the small DLC .pkg
 !/work/dlc/
 /work/dlc/*

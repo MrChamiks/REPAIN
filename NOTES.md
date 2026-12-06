@@ -2337,3 +2337,24 @@ when the number of reads matters.
   Job 203 skins per pass from transforms the next Havok step rewrites; with too few lanes the later passes read the
   new step. Default now SecondSpurs:2,MainSpurs:2. A real fix would order the next Havok step after the frame's
   geometry jobs (or snapshot the transforms); not found yet.
+
+## 6 Dec 2026 -- review fixes on top of PR #10 / #11 (pad, Move, placement)
+- Pad keys for the F1 overlay now go to the window as a private message (WM_APP_PAD_KEY) that only the overlay
+  handles: with WM_KEYDOWN, B + Start (two Esc in one poll) closed the overlay and then the game. At most one
+  Esc per poll; F1/F2 from the pad debounced across ports (250 ms); while the overlay is open only the pad that
+  opened it drives it (one pad seen twice, e.g. DS4Windows' virtual DS4, no longer doubles every key);
+  pad_poll_backend lets one thread poll at a time.
+- Back (Select) is held back 200 ms when pressed alone, so Back + Start / Back + Y no longer reach the game as
+  Select (reset the shot) first; a tap still gives the game a 100 ms Select.
+- PlayStation pads (HID): a port only after a real input (a pad charging over USB streams reports and took
+  port 0, where the keyboard is read); rumble set to 0 when a pad loses its port, at cellPadEnd and before the
+  port ends the process; Off in F1 stops the readers and the 2 s scan; non-pad Sony HID interfaces are not
+  reopened every scan.
+- Move Auto: a level's files opened from a menu no longer plug the Move in; only a loaded level script does.
+- Vblank beat: switches when the window's monitor differs by > 0.01 Hz (was 0.5: a 165 Hz primary gives 59.94,
+  a 60 Hz secondary then never switched -- a hitch every ~17 s).
+- Thread placement indexes the CPUs of the affinity mask (a mask not starting at CPU 0 put slot 0 outside it).
+- SecondSpurs:2 on 4C/8T (PAIN_AFFINITY=FF, Downtown FreePlay standing, 3 rounds): 27.8 / 28.0 / 29.2 FPS vs
+  SecondSpurs:1 26.8 / 18.3 / 25.5. Kept as the default everywhere.
+- Depth snapshot (ZTEX_SNAP_STATS=1 counts copies): 0 copies in Downtown standing and in 3 min of Amusement
+  Park launches at x4.
