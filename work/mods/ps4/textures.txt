@@ -1,0 +1,19 @@
+# Shown instead of the game's PlayStation 3 textures while a DualShock 4 is the controller in use (cellPad g_pad_model).
+# Made by work/pad_prompts/pad_prompts.py from the game's own textures. <hash> <png>
+7FB8748F menu_Share_56.png
+7C854887 menu_Share_78.png
+9BFF1A09 menu_Options_61.png
+AFA7BBDF tip_start.png
+D4086AC5 tip_resetScene.png
+E4A6FD6B controller.png
+E2CE4CF5 controller_icon.png
+# callout <DS3 x> <DS3 y> <x> <y>
+callout 62.0 124.0 79.0 64.0
+callout 277.0 124.0 273.0 62.9
+callout 283.0 96.0 273.0 41.1
+callout 278.0 152.0 273.0 87.0
+callout 118.0 179.0 126.9 106.9
+callout 224.0 181.0 225.9 106.9
+callout 137.0 110.0 112.1 32.1
+callout 64.0 26.0 80.9 11.8
+callout 276.0 26.0 271.1 11.8

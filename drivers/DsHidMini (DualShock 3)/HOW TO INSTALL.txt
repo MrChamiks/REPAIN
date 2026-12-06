@@ -1,0 +1,16 @@
+DsHidMini: a DualShock 3 (PS3 controller) driver for Windows
+==========================================================
+
+Only needed for a DualShock 3. PS4 and PS5 controllers work in REPAIN without it.
+
+1. Run Nefarius_DsHidMini_Drivers_x64_arm64_v3.28.0.msi (it asks for admin rights) and restart if asked.
+2. Plug the DualShock 3 in with a USB cable.
+3. Open the DsHidMini configuration tool (it is in the Start menu after installing). Choose the
+   "SXS" or "SDF" mode for the controller and apply it. Those modes pass the pressure-sensitive
+   buttons to the game. The "DS4Windows" and "XInput" modes also work in REPAIN.
+4. Start REPAIN. The log (work\last_run760.log) shows "[cellPad] DualShock 3 connected".
+
+For Bluetooth, DsHidMini also needs its BthPS3 driver; see https://docs.nefarius.at/projects/DsHidMini/
+
+DsHidMini is made by Nefarius Software Solutions (https://github.com/nefarius/DsHidMini),
+BSD 3-Clause licence (LICENSE.txt). The .msi is the official signed release, unchanged.

@@ -1,0 +1,37 @@
+# Shown instead of the game's PlayStation 3 textures while an Xbox One / Series pad is the controller in use (cellPad g_pad_model).
+# Made by work/pad_prompts/pad_prompts.py from the game's own textures. <hash> <png>
+A0E6DBB8 menu_A.png
+DF4FC3E1 menu_B.png
+85EA69CA menu_Y.png
+E725ADFE menu_X.png
+CA4553C6 menu_LB.png
+687ACB97 menu_LT.png
+0F1B5CFD menu_RT.png
+931A796F menu_RB.png
+629AA7A6 menu_LS.png
+2105A1AD menu_RS.png
+7FB8748F menu_View_56.png
+7C854887 menu_View_78.png
+9BFF1A09 menu_Menu_61.png
+6BC07EAC hud_RT_14.png
+17103BDF hud_LT_16.png
+4BEE1BC4 hud_LT_61.png
+1C5A65B7 hud_LT_80.png
+BD0F033A tip_launch.png
+61895F64 tip_triangle.png
+AD272B8A tip_R2.png
+2B3DD824 tip_return.png
+AFA7BBDF tip_start.png
+D4086AC5 tip_resetScene.png
+E4A6FD6B controller.png
+E2CE4CF5 controller_icon.png
+# callout <DS3 x> <DS3 y> <x> <y>
+callout 62.0 124.0 139.0 103.9
+callout 277.0 124.0 247.0 59.0
+callout 283.0 96.0 247.0 40.0
+callout 278.0 152.0 247.0 76.9
+callout 118.0 179.0 103.9 59.0
+callout 224.0 181.0 213.0 100.0
+callout 137.0 110.0 155.1 57.9
+callout 64.0 26.0 109.9 8.1
+callout 276.0 26.0 241.1 8.1

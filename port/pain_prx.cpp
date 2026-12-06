@@ -343,6 +343,12 @@ static void pain_save_hook(const char*, const char* name, int, void* buf, uint32
 extern "C" int (*g_rsx_tex_replace)(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
                                     uint8_t** rgba);
 extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+extern "C" int (*g_rsx_tex_replace_set)(int set, uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh,
+                                        uint8_t** rgba);
+extern "C" int pain_tex_replace_set(int set, uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out);
+/* The CONTROLLER page's callout lines moved onto a set's own picture (pain_mods.cpp: "callout" lines). */
+extern "C" int (*g_rsx_callouts)(int set, const float** pts);
+extern "C" int pain_callouts(int set, const float** pts);
 /* Trophy icons for the overlay's F2 list (pain_mods.cpp). */
 extern "C" int (*g_rsx_png_decode)(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
 extern "C" int pain_png_decode(const uint8_t* png, uint32_t size, uint32_t w, uint32_t h, uint32_t* bgra);
@@ -351,6 +357,8 @@ extern "C" void pain_prx_register_hle(void)
 {
     if (!getenv("PAIN_NO_UNLOCK")) g_savedata_file_hook = pain_save_hook;
     g_rsx_tex_replace = pain_tex_replace;
+    g_rsx_tex_replace_set = pain_tex_replace_set;     /* per-controller prompts + pictures (mods\\xbox, ...) */
+    g_rsx_callouts = pain_callouts;                   /* ... and the CONTROLLER page's lines on those pictures */
     g_rsx_png_decode = pain_png_decode;
     /* The game's klicensee (work/find_klic.py, in the EBOOT at file offset 0x75000c): 07.60 opens its
      * free (license 3) EDATs before its first sceNpDrmIsAvailable call, so hand it to the EDAT reader now. */

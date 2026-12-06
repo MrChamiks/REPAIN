@@ -6,6 +6,7 @@
 !/.gitattributes
 !/README.md
 !/NOTES.md
+!/CHANGES.md
 !/PlayPain760.cmd
 !/InstallPain.cmd
 !/installer/
@@ -14,6 +15,7 @@
 !/work/
 !/game/
 !/launcher/
+!/drivers/
 /launcher/build/
 
 # the base game is NOT in the repository: each player builds game/disc from their own copy (InstallPain.cmd)
@@ -33,6 +35,7 @@
 !/work/tests/
 !/work/recompiled760/
 !/work/mods/
+!/work/pad_prompts/
 # the user's DLC licences: .rap exported from their PS3, the RIF keys made from them, the small DLC .pkg
 !/work/dlc/
 /work/dlc/*

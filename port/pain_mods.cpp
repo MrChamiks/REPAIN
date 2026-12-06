@@ -24,21 +24,46 @@ namespace {
 struct Repl { uint32_t hash; std::string path; };
 std::vector<Repl> g_list;
 bool g_loaded = false;
+/* REPAIN: the per-controller textures (button prompts, the CONTROLLER page picture), made by
+ * work\\pad_prompts\\pad_prompts.py from the game's own PlayStation 3 ones: mods\\<set>\\textures.txt for the
+ * sets below, in the backend's order (rsx_d3d12_backend.c, TEX_SET_*). The backend shows a set's version
+ * while that controller is the one in use (cellPad g_pad_model). */
+static const char* const k_sets[4] = { "xbox", "xbox360", "ps4", "ps5" };
+std::vector<Repl> g_list_set[4];
+/* "callout <DS3 x> <DS3 y> <x> <y>" lines of a set's textures.txt: where the CONTROLLER page's callout lines,
+ * placed by the game for its DualShock 3 photo, end on that set's controller.png (picture pixels, 352x232). */
+std::vector<float> g_callouts[4];
+
+void load_one(const char* file, const char* dir, std::vector<Repl>* out, std::vector<float>* callouts = NULL)
+{
+    FILE* f = fopen(file, "r");
+    if (!f) return;
+    char line[600];
+    while (fgets(line, sizeof line, f)) {
+        unsigned h; char p[512]; float c[4];
+        if (!strncmp(line, "callout ", 8)) {
+            if (callouts && sscanf(line + 8, "%f %f %f %f", &c[0], &c[1], &c[2], &c[3]) == 4)
+                callouts->insert(callouts->end(), c, c + 4);
+            continue;
+        }
+        if (line[0] == '#' || sscanf(line, " %x %511[^\r\n]", &h, p) != 2) continue;
+        out->push_back({ (uint32_t)h, std::string(dir) + p });
+    }
+    fclose(f);
+}
 
 void load_list()
 {
     if (g_loaded) return;
     g_loaded = true;
-    FILE* f = fopen("mods\\textures.txt", "r");
-    if (!f) return;
-    char line[600];
-    while (fgets(line, sizeof line, f)) {
-        unsigned h; char p[512];
-        if (line[0] == '#' || sscanf(line, " %x %511[^\r\n]", &h, p) != 2) continue;
-        g_list.push_back({ (uint32_t)h, std::string("mods\\") + p });
+    load_one("mods\\textures.txt", "mods\\", &g_list);
+    char f[64], d[64];
+    for (int i = 0; i < 4; i++) {
+        snprintf(f, sizeof f, "mods\\%s\\textures.txt", k_sets[i]); snprintf(d, sizeof d, "mods\\%s\\", k_sets[i]);
+        load_one(f, d, &g_list_set[i], &g_callouts[i]);
     }
-    fclose(f);
-    fprintf(stderr, "[mods] %zu texture replacement(s) listed\n", g_list.size());
+    fprintf(stderr, "[mods] %zu texture replacement(s) listed; controller sets: xbox %zu, xbox360 %zu, ps4 %zu, ps5 %zu\n",
+            g_list.size(), g_list_set[0].size(), g_list_set[1].size(), g_list_set[2].size(), g_list_set[3].size());
 }
 
 /* PNG -> top-down RGBA8 via WIC. */
@@ -87,10 +112,10 @@ void sample(const std::vector<uint8_t>& s, uint32_t sw, uint32_t sh, float x, fl
 
 /* The backend's hook (rsx_d3d12_backend.c, g_rsx_tex_replace): a replacement for the
  * texture with this hash, as tightly packed RGBA8 in *out (malloc'ed, the backend frees it). */
-extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out)
+static int tex_replace_from(const std::vector<Repl>& list, uint32_t hash, uint32_t tw, uint32_t th,
+                            uint32_t* ow, uint32_t* oh, uint8_t** out)
 {
-    load_list();
-    for (const Repl& r : g_list) {
+    for (const Repl& r : list) {
         if (r.hash != hash) continue;
         uint32_t sw = 0, sh = 0; std::vector<uint8_t> src;
         if (!load_png(r.path, &sw, &sh, &src)) {
@@ -118,6 +143,29 @@ extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_
         return 1;
     }
     return 0;
+}
+
+extern "C" int pain_tex_replace(uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out)
+{
+    load_list();
+    return tex_replace_from(g_list, hash, tw, th, ow, oh, out);
+}
+
+/* The backend's per-controller hook (g_rsx_tex_replace_set): set's version of a texture (k_sets order). */
+extern "C" int pain_tex_replace_set(int set, uint32_t hash, uint32_t tw, uint32_t th, uint32_t* ow, uint32_t* oh, uint8_t** out)
+{
+    load_list();
+    if (set < 0 || set >= 4) return 0;
+    return tex_replace_from(g_list_set[set], hash, tw, th, ow, oh, out);
+}
+
+/* The backend's callout hook (g_rsx_callouts): the set's callout points, 4 floats each (DS3 x, y, x, y). */
+extern "C" int pain_callouts(int set, const float** pts)
+{
+    load_list();
+    if (set < 0 || set >= 4 || g_callouts[set].empty()) return 0;
+    *pts = g_callouts[set].data();
+    return (int)(g_callouts[set].size() / 4);
 }
 
 /* The overlay's PNG hook (rsx_d3d12_backend.c, g_rsx_png_decode): a PNG in memory (the trophy
