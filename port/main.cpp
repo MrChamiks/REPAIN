@@ -276,7 +276,9 @@ static DWORD WINAPI vblank_clock(LPVOID)
                 if (dm.dmDisplayFrequency % 60 == 59) disp = (disp + 1.0) * 1000.0 / 1001.0;   /* 59 = 59.94 */
                 const double n = floor(disp / 60.0 + 0.5);
                 const double want = (n >= 1.0 && fabs(disp / n - 60.0) < 1.0) ? disp / n : 60000.0 / 1001.0;
-                if (fabs(want - hz) > 0.5) {
+                /* 0.01, not 0.5: 59.94 vs 60 is a real mismatch (a dropped or doubled frame every ~17 s), and the
+                 * fallback beat for a primary that is no multiple of 60 Hz (165 Hz) is 59.94 */
+                if (fabs(want - hz) > 0.01) {
                     fprintf(stderr, "[vblank] window on %s (%u Hz): guest beat %.3f -> %.3f Hz\n", mi.szDevice,
                             (unsigned)dm.dmDisplayFrequency, hz, want);
                     hz = want; period = (double)f.QuadPart / hz;
@@ -329,6 +331,8 @@ static void pain_reserve_main_core(DWORD cores)
             last, nm, nr, a && b ? "ok" : "FAILED");
 }
 
+extern "C" void cellPad_host_rumble_off(void);   /* cellPad.c: PlayStation pads' motors off */
+
 extern "C" void pain_thread_place(int slot)
 {
     static int on = -1;
@@ -336,13 +340,17 @@ extern "C" void pain_thread_place(int slot)
     if (!on || slot < 0) return;
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     /* A process limited to fewer logical CPUs (PAIN_AFFINITY, or a launcher's affinity) places its threads
-     * as on a machine that size, so PAIN_AFFINITY=FF reproduces a 4C/8T layout (contiguous masks). */
+     * as on a machine that size, so PAIN_AFFINITY=FF reproduces a 4C/8T layout. The slots below index the
+     * mask's own CPUs (allowed[]), so a mask that does not start at CPU 0 (0xFFFC: a tool keeping CPU 0-1
+     * for itself) or has holes keeps every hint inside it. */
+    DWORD allowed[64]; DWORD na = 0;
     { DWORD_PTR pm = 0, sm = 0;
       if (GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm) && pm && pm != sm) {
-          DWORD c = 0; for (DWORD_PTR m = pm; m; m &= m - 1) c++;
-          if (c < n) n = c;
+          for (DWORD b = 0; b < 64 && b < 8 * sizeof(DWORD_PTR); b++) if (pm & ((DWORD_PTR)1 << b)) allowed[na++] = b;
+          if (na < n) n = na;
       } }
     if (n < 4) return;
+    auto cpu_of = [&](DWORD idx) -> DWORD { return na ? allowed[idx % na] : idx; };
     const DWORD cores = (n >= 8 && !(n & 1)) ? n / 2 : n, step = cores == n ? 1 : 2;
     /* Slots 10 and up (the SecondSpurs lanes past the third, cellSpurs.c) never share the main PPU thread's
      * core (slot 0) or the frame clock's (slot 4): they wrap over the other cores. Plain "slot % cores"
@@ -350,7 +358,7 @@ extern "C" void pain_thread_place(int slot)
     if (slot >= 10) {
         DWORD c = (DWORD)slot % cores;
         for (DWORD k = 0; k < cores && (c == 0 || c == 4 % cores); k++) c = (c + 1) % cores;
-        SetThreadIdealProcessor(GetCurrentThread(), c * step);
+        SetThreadIdealProcessor(GetCurrentThread(), cpu_of(c * step));
         return;
     }
     /* More slots than cores (the extra SPURS lanes: MainSpurs 6.., ThirdSpurs 9..):
@@ -364,7 +372,7 @@ extern "C" void pain_thread_place(int slot)
     DWORD cpu;
     if (ovf != 1 || slot < (int)cores || step == 1) cpu = (DWORD)(slot % (int)cores) * step;
     else cpu = (cores - 1 - (DWORD)(slot - (int)cores) % cores) * 2 + 1;
-    SetThreadIdealProcessor(GetCurrentThread(), cpu);
+    SetThreadIdealProcessor(GetCurrentThread(), cpu_of(cpu));
     /* PAIN_MAIN_CORE=1: a whole physical core (the last one) for the main PPU
      * thread -- hard affinity to its first logical CPU -- and every other placed
      * thread kept off both of its logical CPUs. Some runs slip into a slow mode
@@ -472,7 +480,7 @@ static DWORD WINAPI boot_watchdog(LPVOID)
                 Sleep(7000);
             }
             fflush(stderr); fflush(stdout);
-            if (boot) TerminateProcess(GetCurrentProcess(), PAIN_EXIT_RESTART);
+            if (boot) { cellPad_host_rumble_off(); TerminateProcess(GetCurrentProcess(), PAIN_EXIT_RESTART); }
         }
     }
     return 0;
@@ -550,6 +558,7 @@ static DWORD WINAPI frame_clock(LPVOID)
                  * hand. End the process here, as closing the window says to. */
                 fprintf(stderr, "[rsx] window closed: exiting%c", 10);
                 fflush(stderr); fflush(stdout);
+                cellPad_host_rumble_off();   /* a PlayStation pad would keep rumbling */
                 TerminateProcess(GetCurrentProcess(), 0);
                 rsx_ok = 0;
                 continue;
