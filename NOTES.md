@@ -2323,3 +2323,17 @@ owner) back over the PPU's store. Fix: read the line once with volatile 8-byte l
 both the LS and resv_line from it (checked in the IR: 16 `load atomic volatile i64`, no second read). Lesson: a
 "copy from the copy" in C is not a guarantee about how many times guest memory is read -- use volatile/atomic loads
 when the number of reads matters.
+
+## 6 Dec 2026 -- grey character silhouette: job 203 lanes
+- Symptom: the character (mostly in flight, more on a busy CPU) as a flat (142,119,127) silhouette = the colour pass
+  failing LEQUAL against a prepass skinned with a different pose (same signature as the old "pink Jarvis").
+- Detector: REPAIN_RECORD with REPAIN_MPV pointing at a stand-in that reads the raw RGBA frames and counts pixels
+  within +-2 of the clear colour whose whole 5x5 neighbourhood matches (> 150 = grey frame). Normal scenes score 0.
+- Whether a session shows it is largely decided per launch (bimodal), so judge on several sessions per setting.
+- Not the cause (grey in every setting): RSX_VF_THREADS=0 + RSX_VF_DEDUP=0 + RSX_VF_CACHE_MB=0, RSX_ASYNC_REPLAY=0,
+  PPU_COH_FAST=0; the 200 ms GCM_SEMA_ACQUIRE bound never fired.
+- The cause is timing: SPURS_EXTRA_SPUS SecondSpurs:0 -> 101-237 grey frames in 4 of 4 sessions; :1 (old default)
+  0-53; :2 0 in 3 of 3; MainSpurs:0 alone does not help (5-12). Under 12 threads of CPU-load bursts: :1 149, :2 2.
+  Job 203 skins per pass from transforms the next Havok step rewrites; with too few lanes the later passes read the
+  new step. Default now SecondSpurs:2,MainSpurs:2. A real fix would order the next Havok step after the frame's
+  geometry jobs (or snapshot the transforms); not found yet.
