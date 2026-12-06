@@ -53,6 +53,10 @@ public:
     virtual void Shutdown() = 0;
     virtual std::string PeerName() const = 0;  // "1.2.3.4" (TCP) or "1.2.3.4:5678 (online)"
     virtual bool Online() const = 0;            // KCP over UDP
+    virtual std::string Stats() const { return std::string(); }   // for the log: round trip, data in flight...
+    // Bytes sent but not yet acknowledged by the other side (-1: not known, TCP). The video writer skips a picture
+    // while this is high, so the ping and the rumble never wait behind seconds of pictures.
+    virtual long long Backlog() const { return -1; }
 };
 static const int kStreamTimeoutMs = 6000;
 

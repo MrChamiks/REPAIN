@@ -347,6 +347,7 @@ public:
         port_ = ntohs(me.ss_family == AF_INET6 ? ((sockaddr_in6*)&me)->sin6_port : ((sockaddr_in*)&me)->sin_port);
         rx_ = std::thread([this] { RxLoop(); });
         tick_ = std::thread([this] { TickLoop(); });
+        TestSetup();
         return true;
     }
     void Close() {
@@ -360,6 +361,8 @@ public:
                 c->cv.notify_all();
             }
         }
+        testCv_.notify_all();
+        if (testT_.joinable()) testT_.join();
         if (s_ != INVALID_SOCKET) closesocket(s_);
         if (rx_.joinable()) rx_.join();
         if (tick_.joinable()) tick_.join();
@@ -374,6 +377,7 @@ public:
         if (s_ == INVALID_SOCKET) return;
         Addr a = ForSocket(to, v6_);
         if (!v6_ && to.ss.ss_family != AF_INET) return;   // IPv6 address on an IPv4-only socket
+        if (testLoss_ > 0 || testDelayMs_ > 0) { TestSend(a, p, n); return; }
         sendto(s_, (const char*)p, n, 0, (const sockaddr*)&a.ss, a.len);
     }
     void SendCtl(const Addr& to, char type, const uint8_t* data, int n) {
@@ -447,8 +451,13 @@ public:
             return 0;
         };
         ikcp_setmtu(c->kcp, 1200);           // fits tunnels and IPv6 without fragments
-        ikcp_nodelay(c->kcp, 1, 5, 2, 0);    // low delay: no delayed ACKs, fast resend; congestion control on
-        ikcp_wndsize(c->kcp, 1024, 1024);    // up to ~1.2 MB in flight: 40 Mbit/s at 200 ms
+        // Low delay: no delayed ACKs, update every 5 ms, fast resend after 2 skips, and no congestion window.
+        // KCP's congestion window (like old TCP Reno, starting at 2 packets and halved on each loss) held a
+        // 6 Mbit/s picture to ~0.5 Mbit/s over a real internet path (2 FPS for the friend, 6 Dec). The rate is
+        // kept in check above it instead: the send window, the ~450 KB queue limit in KcpStream::Send, and the
+        // video bitrate that drops when pictures must be skipped.
+        ikcp_nodelay(c->kcp, 1, 5, 2, 1);
+        ikcp_wndsize(c->kcp, 384, 384);      // ~450 KB in flight: 18 Mbit/s at 200 ms, 36 at 100 ms
         c->kcp->stream = 1;
         c->kcp->rx_minrto = 30;
         std::lock_guard<std::mutex> lk(mu_);
@@ -461,6 +470,52 @@ public:
     }
 
 private:
+    // ---- tests: an internet path on one PC. REPAIN_P2P_TEST_LOSS=<percent of packets lost>,
+    // REPAIN_P2P_TEST_DELAY=<ms one way>, REPAIN_P2P_TEST_RATE=<kbit/s, a bottleneck with a 100 ms queue> ----
+    double testLoss_ = 0;
+    int testDelayMs_ = 0, testRateKbps_ = 0;
+    std::mutex testMu_;
+    std::condition_variable testCv_;
+    std::deque<std::pair<double, std::pair<Addr, std::string>>> testQ_;
+    double testFree_ = 0;   // when the bottleneck is free again
+    std::thread testT_;
+    uint32_t testRng_ = 12345;
+    void TestSetup() {
+        std::string l = Env("REPAIN_P2P_TEST_LOSS"), d = Env("REPAIN_P2P_TEST_DELAY"), r = Env("REPAIN_P2P_TEST_RATE");
+        testLoss_ = l.empty() ? 0 : atof(l.c_str());
+        testDelayMs_ = d.empty() ? 0 : atoi(d.c_str());
+        testRateKbps_ = r.empty() ? 0 : atoi(r.c_str());
+        if (testLoss_ <= 0 && testDelayMs_ <= 0) return;
+        Log(L"netplay online: TEST path: %.1f %% loss, %d ms delay, %d kbit/s", testLoss_, testDelayMs_, testRateKbps_);
+        testT_ = std::thread([this] {
+            std::unique_lock<std::mutex> lk(testMu_);
+            while (!stop_) {
+                if (testQ_.empty()) { testCv_.wait_for(lk, std::chrono::milliseconds(20)); continue; }
+                double now = NowS(), due = testQ_.front().first;
+                if (due > now) { testCv_.wait_for(lk, std::chrono::microseconds((int)((due - now) * 1e6))); continue; }
+                auto item = std::move(testQ_.front());
+                testQ_.pop_front();
+                lk.unlock();
+                sendto(s_, item.second.second.data(), (int)item.second.second.size(), 0,
+                       (const sockaddr*)&item.second.first.ss, item.second.first.len);
+                lk.lock();
+            }
+        });
+    }
+    void TestSend(const Addr& a, const void* p, int n) {
+        std::lock_guard<std::mutex> lk(testMu_);
+        testRng_ = testRng_ * 1103515245u + 12345u;
+        if ((testRng_ >> 8) % 100000 < (uint32_t)(testLoss_ * 1000)) return;   // lost
+        double now = NowS(), leave = now;
+        if (testRateKbps_ > 0) {
+            leave = std::max(now, testFree_) + n * 8.0 / (testRateKbps_ * 1000.0);
+            if (leave - now > 0.1) return;   // the bottleneck's queue is full: dropped
+            testFree_ = leave;
+        }
+        testQ_.push_back({leave + testDelayMs_ / 1000.0, {a, std::string((const char*)p, (size_t)n)}});
+        testCv_.notify_one();
+    }
+
     SOCKET s_ = INVALID_SOCKET;
     bool v6_ = false;
     uint16_t port_ = 0;
@@ -623,9 +678,9 @@ public:
         double t0 = NowS();
         while (n) {
             if (c_->dead || shut_) return false;
-            // ~600 KB queued: wait (like a full TCP send buffer), so a slow link gets fewer pictures instead of
-            // old ones late; give up after the timeout
-            if (ikcp_waitsnd(c_->kcp) > 512) {
+            // ~450 KB queued or in flight: wait (like a full TCP send buffer), so a slow link gets fewer pictures
+            // instead of old ones late; give up after the timeout
+            if (ikcp_waitsnd(c_->kcp) > 384) {
                 c_->cv.wait_for(lk, std::chrono::milliseconds(20));
                 if (NowS() - t0 > kStreamTimeoutMs / 1000.0) return false;
                 continue;
@@ -667,6 +722,17 @@ public:
     }
     std::string PeerName() const override { return c_->name; }
     bool Online() const override { return true; }
+    long long Backlog() const override {
+        std::lock_guard<std::mutex> lk(c_->mu);
+        return (long long)ikcp_waitsnd(c_->kcp) * (long long)c_->kcp->mss;
+    }
+    std::string Stats() const override {
+        std::lock_guard<std::mutex> lk(c_->mu);
+        char b[128];
+        snprintf(b, sizeof b, "round trip %d ms, %d packets waiting, %u resent after a timeout", (int)c_->kcp->rx_srtt,
+                 ikcp_waitsnd(c_->kcp), (unsigned)c_->kcp->xmit);
+        return b;
+    }
 
 private:
     std::shared_ptr<Mux> mux_;

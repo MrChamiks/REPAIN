@@ -553,6 +553,9 @@ struct PeerVideo {
     int sent = 0, skipped = 0;
     double windowT = 0;
     std::vector<uint8_t> out;
+    // for the log every 10 s: where the time goes (encoding or sending: a slow link makes sending wait)
+    int logFrames = 0, logSkipped = 0;
+    double logT = 0, logEnc = 0, logSend = 0, logBytes = 0;
 };
 static bool SendVideo(HostState* h, Peer& p, PeerVideo& v, const RawFrame& f, bool& ok) {
     if (!v.enc || f.w != v.w || f.h != v.h || f.fps != v.fps) {
@@ -573,11 +576,19 @@ static bool SendVideo(HostState* h, Peer& p, PeerVideo& v, const RawFrame& f, bo
         p.keyWanted = true;
         v.windowT = NowS();
     }
+    // more than ~150 ms of video still on its way (KCP: not yet acknowledged): skip this picture. The link is
+    // slower than the bitrate; skipping keeps the delay (and the ping) low, and the skips lower the bitrate below.
+    long long backlog = p.s ? p.s->Backlog() : -1;
+    long long limit = std::max<long long>(48 * 1024, (long long)v.kbps * 1000 / 8 * 150 / 1000);
+    if (backlog > limit) return false;
     if (v.lastNum && f.number > v.lastNum + 1) v.skipped += (int)(f.number - v.lastNum - 1);
     v.lastNum = f.number;
     bool key = false;
     bool force = p.keyWanted.exchange(false);
-    if (!v.enc->Encode(f.nv12.data(), (int64_t)(f.time * 1e7), force, v.out, &key)) {
+    double te = NowS();
+    bool encoded = v.enc->Encode(f.nv12.data(), (int64_t)(f.time * 1e7), force, v.out, &key);
+    v.logEnc += NowS() - te;
+    if (!encoded) {
         // a hardware encoder that fails: once more with the software one, then JPEG
         Log(L"netplay: the H.264 encoder failed (%s)%s", v.enc->Name().c_str(),
             v.triedSoftware ? L": JPEG from now on" : L": trying the software encoder");
@@ -596,9 +607,24 @@ static bool SendVideo(HostState* h, Peer& p, PeerVideo& v, const RawFrame& f, bo
     memcpy(hdr + 6, &w16, 2);
     memcpy(hdr + 8, &h16, 2);
     std::vector<uint8_t> m = MakeMsg(MSG_VIDEO, hdr, 10, v.out.data(), (uint32_t)v.out.size());
+    double ts = NowS();
     ok = SendAll(p.s.get(), m.data(), m.size());
-    v.sent++;
     double t = NowS();
+    v.logSend += t - ts;
+    v.logBytes += (double)m.size();
+    v.logFrames++;
+    v.sent++;
+    if (!v.logT) v.logT = t;
+    if (t - v.logT >= 10.0) {
+        double span = t - v.logT;
+        Log(L"netplay: %s picture %.1f FPS, %.2f Mbit/s (target %d kbit/s); per picture: encode %.1f ms, send %.1f ms; %s",
+            W(p.addr).c_str(), v.logFrames / span, v.logBytes * 8 / span / 1e6, v.kbps,
+            v.logFrames ? v.logEnc * 1000 / v.logFrames : 0.0, v.logFrames ? v.logSend * 1000 / v.logFrames : 0.0,
+            W(p.s ? p.s->Stats() : std::string()).c_str());
+        v.logT = t;
+        v.logFrames = 0;
+        v.logEnc = v.logSend = v.logBytes = 0;
+    }
     if (t - v.windowT >= 2.0) {
         int total = v.sent + v.skipped;
         int old = v.kbps;
@@ -648,7 +674,13 @@ static void PeerWriter(std::shared_ptr<Peer> p) {
             SendVideo(h, *p, vid, *raw, ok);
             if (!p->h264) { std::lock_guard<std::mutex> lk(p->mu); p->codec = L"JPEG"; }
         }
-        if (ok && frame) { ok = SendAll(p->s.get(), frame->data(), frame->size()); p->sentNum = num; }
+        if (ok && frame) {
+            // JPEG too: skip a picture while ~150 ms of pictures are still on their way (online streams)
+            long long backlog = p->s ? p->s->Backlog() : -1;
+            if (backlog < 0 || backlog <= std::max<long long>(64 * 1024, (long long)frame->size() * 4))
+                ok = SendAll(p->s.get(), frame->data(), frame->size());
+            p->sentNum = num;
+        }
         if (!ok) break;
         if (h->stop) {
             std::lock_guard<std::mutex> lk(p->mu);
@@ -670,6 +702,8 @@ public:
     void Shutdown() override { s_->Shutdown(); }
     std::string PeerName() const override { return s_->PeerName(); }
     bool Online() const override { return s_->Online(); }
+    std::string Stats() const override { return s_->Stats(); }
+    long long Backlog() const override { return s_->Backlog(); }
 
 private:
     std::shared_ptr<p2p::Stream> s_;
