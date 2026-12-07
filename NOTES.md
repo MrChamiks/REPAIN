@@ -2435,3 +2435,21 @@ when the number of reads matters.
   part needs a rendezvous, not run); the real game hosted by address on loopback with a bot: H.264 30 FPS, sound,
   pad on controller 2, the game logs the proxy, and the proxy is removed when the game ends. Not run: a join-code
   session between two networks after these changes.
+
+## Internal resolution x1.5 (1080p) + live change (F1)
+- 1080p was planned by dog6 in #7 ("HD Rendering Support") and not in #9; done here.
+- rsx_d3d12_backend.c: the scale is kept in half steps (`s_rs2`: 2 = x1, 3 = x1.5, 4 = x2, 6 = x3, 8 = x4) and
+  every scaled size goes through `rs_dim(v, k2) = (v*k2+1)/2`, so a colour target and its depth buffer of the same
+  guest size always match. x1.5 = 1920x1080. RSX_RES_SCALE is written as %.1f; the sub-viewport copy box is
+  clamped to its target (rounding can make it one pixel wider). `s_rs` (whole numbers) is only the F1 overlay's
+  GDI scale (x1.5 draws it at x2).
+- Settings: `res_scale=1..4` as before, plus `res_1080p=1` for x1.5 (a key of its own: an older build reads x1).
+  `PAIN_RES_SCALE=1.5` also works. F1 cycles x1, x1.5, x2, x3, x4.
+- Live change: F1 stores the request, `rs_apply_pending()` applies it at the start of the next frame with the GPU
+  idle: ResizeBuffers (same flags), RTVs again, the shared depth buffer (max(display, 2048)) remade, the frame
+  interpolation's screen-sized textures remade (fi_create keeps its root signature and PSOs), FP pipelines that
+  read WPOS dropped (their code holds the scale), sub-viewport copies and the readback buffer released.
+  Offscreen targets and zeta buffers carry `rsgen` and are rebuilt at their next use. No restart needed.
+- Window title shows the rendered size (RS_W x RS_H) instead of the guest's 1280x720.
+- Checked: x1.5 at start (log `internal resolution x1.5 (1920x1080)`), and in one session nine live changes between
+  x1, x1.5 and x2 (`applied live`), no ResizeBuffers failure, the game kept running.
