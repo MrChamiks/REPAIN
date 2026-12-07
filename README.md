@@ -69,7 +69,7 @@ On the Move calibration screen hold the left and right buttons together. The Mov
 (F1 setting: Auto / Always / Off). If a Move mode asks you to connect the motion controller (PAINdemonium on the
 Move, for one), set it to Always while you play it.
 
-**F1** in game opens the settings: internal resolution (×1 to ×4), 60 FPS frame interpolation, vertical sync,
+**F1** in game opens the settings: internal resolution (×1, ×1.5 = 1080p, ×2 to ×4, changes at once), 60 FPS frame interpolation, vertical sync,
 borderless window (also **Alt+Enter**), FPS counter, FPS limit (10 to 25), game language (English, Français, Deutsch,
 Español, Italiano), PlayStation Move (mouse), vibration (on by default), PlayStation pads (Auto). **F2** opens the trophy list. PAIN moves its world one step per frame, so
 an FPS limit below 30 also slows the game down (15 FPS = half speed); the panel shows the resulting speed.
